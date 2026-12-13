@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSession } from '../../src/ui/session.js';
+import { labelsFor } from '../../src/ui/names.js';
 import { WORDS } from '../../src/ui/words.js';
 import { createStore } from '../../src/model/store.js';
 import { addRoom, createHouse, paintRoom, renameHouse } from '../../src/model/house.js';
@@ -357,6 +358,28 @@ test('the player can also go to another house, and a house brought back elsewher
   b.session.bringBack('mine');
   a.session.catchUp();
   assert.deepEqual([a.session.state.saveOk, a.told.length], [true, 1]);
+});
+
+test('a house that was removed in another tab but is still open here is shown last, also with its number, and goes back to its place', () => {
+  const storage = shared();
+  const store = createStore(storage);
+  const all = ['one', 'two', 'three'];
+  for (const id of all) store.save(home(id, 'Twin', 'bedroom'));
+  const shown = (t) => {
+    const label = labelsFor(t.session.houses());
+    return t.ids().map((id) => `${id}: ${label(id)}`);
+  };
+  for (const open of all) {
+    const [a, b] = [openTab(storage), openTab(storage)];
+    a.session.openHouse(open);
+    assert.deepEqual(shown(a), ['one: Twin', 'two: Twin 2', 'three: Twin 3']);
+    b.session.removeHouse(open);
+    a.session.catchUp();
+    const others = all.filter((id) => id !== open);
+    assert.deepEqual(shown(a), [`${others[0]}: Twin`, `${others[1]}: Twin 2`, `${open}: Twin 3`]);
+    a.session.retrySave();
+    assert.deepEqual(shown(a), ['one: Twin', 'two: Twin 2', 'three: Twin 3'], 'brought back');
+  }
 });
 
 test('changes made after a house was removed elsewhere are stored as a house of their own, beside the removed one', () => {
