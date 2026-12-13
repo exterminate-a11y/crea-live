@@ -5,9 +5,16 @@ import { addItem, addRoom, createHouse } from '../../src/model/house.js';
 export const emptyHouse = () => createHouse({ id: 'test', name: 'Test' });
 
 // A house with the given number of rooms and items, using every room type and item kind in turn.
+// With enough items there is at least one of each kind; the biggest are placed first.
 export function bigHouse(roomCount, itemCount) {
   let house = emptyHouse();
   for (let i = 0; i < roomCount; i++) house = addRoom(house, ROOM_TYPES[i % ROOM_TYPES.length].id).house;
+  if (itemCount >= ITEMS.length) {
+    for (const { kind } of ITEMS.toSorted((a, b) => b.w * b.d - a.w * a.d)) {
+      const i = house.items.length;
+      for (let k = 0; k < roomCount && house.items.length === i; k++) house = addItem(house, kind, house.rooms[(i + k) % roomCount].id).house;
+    }
+  }
   for (let i = 0, misses = 0; house.items.length < itemCount; i++) {
     const kind = ITEMS[(i + Math.floor(i / roomCount)) % ITEMS.length].kind;
     const added = addItem(house, kind, house.rooms[i % roomCount].id);

@@ -1,11 +1,15 @@
 // Turns one room into one geometry: floor, walls with door gaps, and in walk mode the pieces
-// above the doors and a ceiling.
+// above the doors, door frames and a ceiling.
 //
-// A room's walls lie inside its own cells, from the room edge inwards. Two joined rooms each have
-// their own wall to paint, and faces that meet on the shared edge point in opposite directions, so
-// at most one of them is drawn.
+// A room's walls lie inside its own cells, from the room edge inwards, so two joined rooms each
+// have their own wall to paint.
+//
+// Walls are cut into a grid of columns and rows. All pieces of a wall use the same cuts, also around
+// its doors, because pieces that share only part of an edge can let a thin line of background through.
+import { MeshLambertMaterial } from '../../vendor/three/three.module.js';
 import { WALL_T, WALL_H, DOOR_H } from '../model/layout.js';
 import { color, createMesher } from './mesh.js';
+import { patternStyle, patternTexture, PLAIN_UV } from './patterns.js';
 
 export const BUILD_WALL_H = 0.7;
 const OUTLINE = 0.08; // dark rim on top of the low walls, so rooms stay apart on a small screen
@@ -14,6 +18,16 @@ const INK = '#43386b';
 const TRIM = '#fff8ec';
 const CEILING = '#fffdf6';
 const SINK = 0.05; // walls reach below the floor and above the ceiling, so no light shows at the seams
+const REPEAT = WALL_H / 4; // one row of wall pattern; a low wall shows one whole row
+export const FRAME_W = 0.07; // door frames lie over the edge of the wall around them ...
+export const FRAME_T = 0.02; // ... and stand out this far from it
+
+let shared = null;
+// One material for all rooms, made on first use.
+export function roomMaterial() {
+  shared ??= new MeshLambertMaterial({ vertexColors: true, map: patternTexture() });
+  return shared;
+}
 
 // `at(u, v, y)`: u runs along the wall, v from the room edge inwards.
 const SIDES = {
@@ -43,53 +57,122 @@ export function solidsOf(room, segments) {
   return solids;
 }
 
-// `room` only needs w, d; colours are #rrggbb. Coordinates are relative to the room corner.
-export function roomGeometry({ w, d }, solids, wallHex, floorHex, mode) {
+const cuts = (values) => [...new Set(values.map(round))].sort((a, b) => a - b);
+const pairs = (list) => list.slice(1).map((v, i) => [list[i], v]);
+
+/**
+ * `room` only needs w, d; coordinates are relative to the room corner.
+ * `look`: wall and floor as #rrggbb, wallPattern and floorPattern.
+ * `light(x, y, z, normal)` gives how much brighter than usual a point is, per colour; null for none.
+ */
+export function roomGeometry({ w, d }, solids, look, mode, light = null) {
   const m = createMesher();
   const walk = mode === 'walk';
   const t = WALL_T;
-  const top = walk ? WALL_H + SINK : BUILD_WALL_H;
 
-  // Floor: a soft checker gives a sense of size; darker edges stand in for real shading.
-  for (let x = 0; x < w; x++) for (let z = 0; z < d; z++) {
-    const tone = (x + z) % 2 ? 1 : 0.9;
-    const shade = (px, pz) => color(floorHex, tone * (px === 0 || pz === 0 || px === w || pz === d ? 0.8 : 1));
-    const corners = [[x, z], [x + 1, z], [x + 1, z + 1], [x, z + 1]];
-    m.face(corners.map(([px, pz]) => [px, 0, pz]), [0, 1, 0], corners.map(([px, pz]) => shade(px, pz)));
+  // Every face goes through here: its colour, its light and its place in the pattern texture.
+  function face(points, facing, paint, places) {
+    let paints = Array.isArray(paint) ? paint : points.map(() => paint);
+    if (light) {
+      paints = paints.map((c, i) => {
+        const l = light(...points[i], facing);
+        return { r: c.r * l[0], g: c.g * l[1], b: c.b * l[2] };
+      });
+    }
+    m.face(points, facing, paints, places ?? points.map(() => PLAIN_UV));
   }
 
-  const low = color(wallHex, 0.86), high = color(wallHex), trim = color(TRIM), ink = color(INK), outside = color(wallHex, 0.8);
+  // Floor. Plain paint gets a soft checker for a sense of size; darker edges stand in for shading.
+  const ground = patternStyle(look.floorPattern, look.floor), step = light ? 0.5 : 1;
+  for (let x = 0; x < w; x += step) for (let z = 0; z < d; z += step) {
+    const cx = Math.floor(x), cz = Math.floor(z);
+    const tone = ground.gain * (ground.plain && (cx + cz) % 2 === 0 ? 0.9 : 1);
+    const corners = [[x, z], [x + step, z], [x + step, z + step], [x, z + step]];
+    face(
+      corners.map(([px, pz]) => [px, 0, pz]), [0, 1, 0],
+      corners.map(([px, pz]) => color(look.floor, tone * (px === 0 || pz === 0 || px === w || pz === d ? 0.8 : 1))),
+      corners.map(([px, pz]) => ground.uv(px - cx, 1 - (pz - cz))),
+    );
+  }
+
+  const paper = patternStyle(look.wallPattern, look.wall);
+  const trim = color(TRIM), ink = color(INK), cap = color(look.wall), outside = color(look.wall, 0.8);
+  const top = walk ? WALL_H + SINK : BUILD_WALL_H;
+  // Darker towards the floor.
+  const shade = (y) => color(look.wall, paper.gain * (y >= top ? 1 : round(0.86 + (0.14 * Math.max(y, 0)) / top)));
+  const rows = cuts(walk ? [SKIRT, REPEAT, REPEAT * 2, REPEAT * 3, DOOR_H, DOOR_H + FRAME_W, WALL_H, top] : [-SINK, top]);
+
   for (const [name, side] of Object.entries(SIDES)) {
     const length = side.length(w, d), at = side.at(w, d), outward = side.inward.map((v) => -v), back = side.along.map((v) => -v);
-    // A flat piece at depth v; its ends stop at the neighbouring walls.
-    const sheet = (a, b, v, y0, y1, facing, c0, c1 = c0) => {
-      const ua = Math.max(a, v), ub = Math.min(b, length - v);
-      m.face([at(ua, v, y0), at(ub, v, y0), at(ub, v, y1), at(ua, v, y1)], facing, [c0, c0, c1, c1]);
-    };
-    const strip = (a, b, v0, v1, y, facing, paint) => m.face(
+    const flat = (a, b, v, y0, y1, facing, paint) => face([at(a, v, y0), at(b, v, y0), at(b, v, y1), at(a, v, y1)], facing, paint);
+    const strip = (a, b, v0, v1, y, facing, paint) => face(
       [at(Math.max(a, v0), v0, y), at(Math.min(b, length - v0), v0, y), at(Math.min(b, length - v1), v1, y), at(Math.max(a, v1), v1, y)], facing, paint);
-    const post = (u, y0, y1, facing) => m.face([at(u, 0, y0), at(u, t, y0), at(u, t, y1), at(u, 0, y1)], facing, trim);
+    // The side of a door opening, from depth v0 to v1.
+    const post = (u, v0, v1, y0, y1, facing) => face([at(u, v0, y0), at(u, v1, y0), at(u, v1, y1), at(u, v0, y1)], facing, trim);
+    const solid = solids[name], gaps = pairs(solid).map(([p, q]) => [p[1], q[0]]);
 
-    solids[name].forEach(([a, b], i) => {
-      sheet(a, b, 0, -SINK, top, outward, outside);
-      if (walk) {
-        sheet(a, b, t, -SINK, SKIRT, side.inward, trim);
-        sheet(a, b, t, SKIRT, top, side.inward, low, high);
-      } else {
-        sheet(a, b, t, -SINK, top, side.inward, low, high);
+    // The painted side. The pattern is stretched a little so a whole number of repeats fits the wall.
+    const inner = length - t * 2, repeats = Math.round(inner / REPEAT), wide = inner / repeats;
+    const columns = cuts([t, length - t, ...gaps.flat(), ...Array.from({ length: repeats }, (_, i) => t + i * wide)]);
+    for (const [a, b] of pairs(columns)) {
+      const middle = (a + b) / 2, inDoor = gaps.some(([p, q]) => middle > p && middle < q);
+      if (inDoor && !walk) continue;
+      const repeat = Math.floor((middle - t) / wide);
+      for (const [y0, y1] of pairs(rows)) {
+        if (inDoor && y1 <= DOOR_H) continue;
+        const row = Math.min(3, Math.max(0, Math.floor((y0 + y1) / 2 / REPEAT)));
+        const place = (u, y) => paper.uv((u - t) / wide - repeat, y / REPEAT - row);
+        face([at(a, t, y0), at(b, t, y0), at(b, t, y1), at(a, t, y1)], side.inward,
+          [shade(y0), shade(y0), shade(y1), shade(y1)], [place(a, y0), place(b, y0), place(b, y1), place(a, y1)]);
+      }
+      if (walk && !inDoor) flat(a, b, t, -SINK, SKIRT, side.inward, trim);
+    }
+
+    if (!walk) {
+      for (const [a, b] of solid) {
+        flat(a, b, 0, -SINK, top, outward, outside);
         strip(a, b, 0, OUTLINE, top, [0, 1, 0], ink);
-        strip(a, b, OUTLINE, t, top, [0, 1, 0], high);
+        strip(a, b, OUTLINE, t, top, [0, 1, 0], cap);
+        if (a > 0) post(a, 0, t, -SINK, top, back);
+        if (b < length) post(b, 0, t, -SINK, top, side.along);
       }
-      if (a > 0) post(a, -SINK, top, back);
-      if (b < length) post(b, -SINK, top, side.along);
-      const next = solids[name][i + 1];
-      if (walk && next) {
-        sheet(b, next[0], 0, DOOR_H, top, outward, outside);
-        sheet(b, next[0], t, DOOR_H, top, side.inward, high);
-        strip(b, next[0], 0, t, DOOR_H, [0, -1, 0], trim);
+    } else if (name === 'n' || name === 'w') {
+      // A doorway's frame goes through both rooms' walls in one piece, so there is no seam halfway.
+      // Of the two rooms, the one with the doorway in its north or west wall draws it. The outsides
+      // of the walls are left out: there is no way to get there on foot, and seen edge-on in a
+      // doorway they showed as a thin line.
+      const near = t + FRAME_T, far = -near;
+      for (const [p, q] of gaps) {
+        const head = DOOR_H + FRAME_W;
+        for (const [y0, y1] of [[-SINK, DOOR_H / 2], [DOOR_H / 2, DOOR_H]]) {
+          post(p, far, near, y0, y1, side.along);
+          post(q, far, near, y0, y1, back);
+        }
+        face([at(p, far, DOOR_H), at(q, far, DOOR_H), at(q, near, DOOR_H), at(p, near, DOOR_H)], [0, -1, 0], trim);
+        for (const [v, wall, facing] of [[near, t, side.inward], [far, -t, outward]]) {
+          for (const [a, b] of [[p - FRAME_W, p], [q, q + FRAME_W]]) {
+            flat(a, b, v, -SINK, DOOR_H / 2, facing, trim);
+            flat(a, b, v, DOOR_H / 2, DOOR_H, facing, trim);
+          }
+          for (const [a, b] of [[p - FRAME_W, p], [p, q], [q, q + FRAME_W]]) {
+            flat(a, b, v, DOOR_H, head, facing, trim);
+            face([at(a, wall, head), at(b, wall, head), at(b, v, head), at(a, v, head)], [0, 1, 0], trim);
+          }
+          for (const [u, out] of [[p - FRAME_W, back], [q + FRAME_W, side.along]]) {
+            for (const [y0, y1] of [[-SINK, DOOR_H / 2], [DOOR_H / 2, DOOR_H], [DOOR_H, head]]) post(u, wall, v, y0, y1, out);
+          }
+        }
       }
-    });
+    }
   }
-  if (walk) m.face([[0, WALL_H, 0], [w, WALL_H, 0], [w, WALL_H, d], [0, WALL_H, d]], [0, -1, 0], color(CEILING));
+
+  if (walk) {
+    // In the evening the ceiling needs corners in between to show the glow of a lamp.
+    const tile = light ? 1 : Math.max(w, d);
+    for (let x = 0; x < w; x += tile) for (let z = 0; z < d; z += tile) {
+      const x1 = Math.min(w, x + tile), z1 = Math.min(d, z + tile);
+      face([[x, WALL_H, z], [x1, WALL_H, z], [x1, WALL_H, z1], [x, WALL_H, z1]], [0, -1, 0], color(CEILING));
+    }
+  }
   return m.build();
 }

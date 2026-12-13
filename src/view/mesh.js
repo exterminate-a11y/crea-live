@@ -10,11 +10,12 @@ export function color(hex, brightness = 1) {
 }
 
 export function createMesher() {
-  const position = [], normal = [], shade = [], index = [];
+  const position = [], normal = [], shade = [], index = [], uv = [];
   const ab = new Vector3(), ac = new Vector3();
 
-  // A flat convex polygon. `facing` is any vector on the side it should be seen from.
-  function face(points, facing, paint) {
+  // A flat convex polygon. `facing` is any vector on the side it should be seen from. `paint` is one
+  // colour, or one per point. `places` are texture positions; a mesh uses them everywhere or nowhere.
+  function face(points, facing, paint, places) {
     const base = position.length / 3;
     ab.fromArray(points[1]).sub(ac.fromArray(points[0]));
     const n = new Vector3().fromArray(points[2]).sub(ac).cross(ab).negate().normalize();
@@ -26,6 +27,7 @@ export function createMesher() {
       normal.push(n.x, n.y, n.z);
       shade.push(c.r, c.g, c.b);
     });
+    places?.forEach((place) => uv.push(...place));
     for (let i = 2; i < points.length; i++) {
       if (flip) index.push(base, base + i, base + i - 1);
       else index.push(base, base + i - 1, base + i);
@@ -93,6 +95,7 @@ export function createMesher() {
     geometry.setAttribute('position', new Float32BufferAttribute(position, 3));
     geometry.setAttribute('normal', new Float32BufferAttribute(normal, 3));
     geometry.setAttribute('color', new Float32BufferAttribute(shade, 3));
+    if (uv.length) geometry.setAttribute('uv', new Float32BufferAttribute(uv, 2));
     geometry.setIndex(index);
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();

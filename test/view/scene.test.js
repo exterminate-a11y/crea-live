@@ -177,11 +177,13 @@ function watch(scene) {
 }
 
 test('many edits do not pile up geometry', () => {
-  const view = open(house), w = watch(view.scene);
-  w.look();
-  const start = w.live();
+  const view = open(house), w = watch(view.scene), big = bigHouse(10, 60);
   let h = house;
   const step = (next) => { h = next; view.setHouse(h); w.look(); w.live(); };
+  w.look();
+  step(big); // every kind has been used once, and the pools grow past their first size
+  step(house);
+  const start = w.live();
   for (let i = 0; i < 40; i++) {
     const room = h.rooms[i % 6], item = h.items[i % h.items.length];
     step(paintRoom(h, room.id, { wall: i % 2 ? 'red' : 'mint', floor: i % 3 ? 'sky' : 'wood' }));
@@ -190,12 +192,13 @@ test('many edits do not pile up geometry', () => {
     const added = addRoom(h, 'bathroom');
     step(added.house);
     step(removeRoom(h, added.id));
+    view.setTime(i % 2 ? 'day' : 'night');
     view.setMode('walk'); w.look(); w.live();
     view.setMode('build'); w.look(); w.live();
   }
   assert.equal(w.live(), start);
   for (const item of h.items) step(removeItem(h, item.id));
-  step(bigHouse(10, 60)); // the pools grow past their first size
+  step(big);
   step(house);
   assert.equal(w.live(), start);
 });
@@ -216,14 +219,15 @@ test('an edit rebuilds only the rooms it changes', () => {
 test('10 rooms and 60 items stay under 100 draw calls', (t) => {
   const big = bigHouse(10, 60), view = open(big);
   assert.deepEqual([big.rooms.length, big.items.length, new Set(big.items.map((i) => i.kind)).size], [10, 60, ITEMS.length]);
-  for (const mode of ['build', 'walk']) {
+  for (const [mode, time] of [['build', 'day'], ['walk', 'day'], ['walk', 'night']]) {
     view.setMode(mode);
+    view.setTime(time);
     view.setSelection({ roomId: big.rooms[0].id });
     view.prepare();
     const meshes = visibleMeshes(view.scene);
-    t.diagnostic(`${mode}: ${meshes.length} draw calls, ${triangles(meshes)} triangles`);
-    assert.ok(meshes.length < 30, `${meshes.length} draw calls`);
-    assert.ok(triangles(meshes) < 60000);
+    t.diagnostic(`${mode} ${time}: ${meshes.length} draw calls, ${triangles(meshes)} triangles`);
+    assert.ok(meshes.length <= 10 + ITEMS.length + 5, `${meshes.length} draw calls`);
+    assert.ok(triangles(meshes) < 150000, `${triangles(meshes)} triangles`);
   }
 });
 
@@ -335,8 +339,8 @@ test('a small thing between big ones can be picked, and the chosen thing comes f
   s.setSize(375, 595);
   // A lamp with a bed behind it and a toilet that hides its foot.
   const house = {
-    version: 1, id: 'h', name: 'H', nextId: 10,
-    rooms: [{ id: 'r1', type: 'living', x: 0, z: 0, w: 7, d: 6, wall: 'mint', floor: 'wood' }],
+    version: 2, id: 'h', name: 'H', nextId: 10,
+    rooms: [{ id: 'r1', type: 'living', x: 0, z: 0, w: 7, d: 6, wall: 'mint', floor: 'wood', wallPattern: 'plain', floorPattern: 'plain' }],
     items: [
       { id: 'i2', kind: 'bed', roomId: 'r1', x: 1, z: 1.5, rot: 0 },
       { id: 'i3', kind: 'lamp', roomId: 'r1', x: 0.5, z: 3, rot: 0 },

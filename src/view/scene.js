@@ -2,10 +2,11 @@
 // It needs no WebGL and no page, so all of it can be tested in Node. Positions on the screen are
 // CSS pixels from the canvas' top-left corner; view.js adds the canvas' place on the page.
 //
-// Draw calls: one per room, one per furniture kind in use, one for all soft shadows, one each for
-// the ground, the markers and (walk mode) the sky.
+// Draw calls: one per room, one per furniture kind in use, one for the soft shadows of furniture and
+// one for those of pets, one each for the ground, the markers and (walk mode) the sky. The time of
+// day and the number of lamps make no difference.
 import {
-  BackSide, BufferAttribute, Color, DirectionalLight, DynamicDrawUsage, HemisphereLight, InstancedMesh,
+  BackSide, BufferAttribute, Color, DirectionalLight, DynamicDrawUsage, Euler, HemisphereLight, InstancedMesh,
   Matrix4, Mesh, MeshBasicMaterial, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Quaternion,
   Scene, SphereGeometry, Vector3,
 } from '../../vendor/three/three.module.js';
@@ -15,7 +16,8 @@ import { walls } from '../model/layout.js';
 import { clampCamera, COS, createBuildCamera, frame, pan, SIN, toCanvas, toGround, walkFov, zoom } from './camera.js';
 import { finite, ViewError } from './errors.js';
 import { itemGeometry, paintedMaterial } from './items.js';
-import { BUILD_WALL_H, roomGeometry, solidsOf } from './rooms.js';
+import { DUSK, lightAt, lightsByRoom, SELF_LIT } from './night.js';
+import { BUILD_WALL_H, roomGeometry, roomMaterial, solidsOf } from './rooms.js';
 import { blobTexture, gridTexture } from './textures.js';
 
 const EYE = 1.5;
@@ -23,6 +25,12 @@ const NEAR = 0.05; // the corners of the near plane stay within 0.1 of the eye, 
 const GRASS = '#a6db88';
 const SKY = '#8fd3ff';
 const GROUND_SIZE = 1000;
+const DAYLIGHT = [1, 1, 1];
+const NIGHT = new Color('#33417f'); // what is left of the colours outside
+// Soft shadows lie just above rugs, which are 0.04 thick, so furniture on a rug has one too.
+const SHADOW_Y = 0.05;
+const DUSK_COLOR = new Color().setRGB(DUSK.r, DUSK.g, DUSK.b);
+const STEPS = 9; // walking pets take about three steps a cell
 
 const SELECT = '#ffe14a', GOOD = '#19c45b', BAD = '#ff3131', INK = '#33265c';
 
@@ -30,8 +38,8 @@ const SELECT = '#ffe14a', GOOD = '#19c45b', BAD = '#ff3131', INK = '#33265c';
 const ORDER = { room: -1, item: -1, ground: 0, sky: 1 };
 
 // Build mode stacks things by pulling them towards the camera. Without perspective that does not
-// move them on the screen; it only decides what covers what. Furniture is under 2 cells high,
-// which reaches about 2.2 cells towards the camera, so the first layer already clears it.
+// move them on the screen; it only decides what covers what. Furniture is at most 2 cells
+// high, which reaches about 2.3 cells towards the camera, so the first layer already clears it.
 const LAYER = { shadow: 2.5, marker: 3, held: 6, top: 9 };
 
 const UP = new Vector3(0, 1, 0);
@@ -39,9 +47,10 @@ const TOWARDS_CAMERA = new Vector3(0, SIN, COS);
 const lifted = (x, y, z, layer) => new Vector3(x, y, z).addScaledVector(TOWARDS_CAMERA, layer);
 
 // Copies of one shape in one draw call. Grows by doubling; a replaced mesh is disposed.
+// `tints` are [r, g, b] factors for the colours of each copy.
 function createPool(scene, name, geometry, material, renderOrder) {
   let mesh = null;
-  return (matrices) => {
+  return (matrices, tints) => {
     if (!mesh || matrices.length > mesh.instanceMatrix.count) {
       if (!matrices.length) return;
       if (mesh) {
@@ -53,10 +62,15 @@ function createPool(scene, name, geometry, material, renderOrder) {
       mesh.name = name;
       mesh.frustumCulled = false;
       mesh.renderOrder = renderOrder;
+      mesh.setColorAt(0, new Color()); // makes room for the tints
       scene.add(mesh);
     }
-    matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
+    matrices.forEach((m, i) => {
+      mesh.setMatrixAt(i, m);
+      mesh.instanceColor.array.set(tints?.[i] ?? DAYLIGHT, i * 3);
+    });
     mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor.needsUpdate = true;
     mesh.count = matrices.length;
     mesh.visible = matrices.length > 0;
   };
@@ -92,7 +106,8 @@ export function createHouseScene() {
   scene.add(ground, sky);
 
   const flat = new PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-  const placeBlobs = createPool(scene, 'shadows', flat, new MeshBasicMaterial({ map: blobTexture(), color: '#2a1d4a', transparent: true, opacity: 0.38, depthWrite: false }), 0);
+  const soft = new MeshBasicMaterial({ map: blobTexture(), color: '#2a1d4a', transparent: true, opacity: 0.38, depthWrite: false });
+  const placeBlobs = createPool(scene, 'shadows', flat, soft, 0), placePetBlobs = createPool(scene, 'pet shadows', flat, soft, 0);
   const itemPools = new Map();
 
   const marker = new InstancedMesh(flat, new MeshBasicMaterial(), 12);
@@ -110,6 +125,9 @@ export function createHouseScene() {
   const cam = createBuildCamera();
   let house = null;
   let mode = 'build';
+  let time = 'day';
+  let pets = null; // item id -> { x, z, yaw, moving, walked } while the caller says where pets are
+  let lights = new Map(); // room id -> the glowing things that reach it, at night
   let selection = null;
   let dragged = null;
   let untouched = true; // the camera is where framing put it, so a new screen size may frame again
@@ -121,21 +139,25 @@ export function createHouseScene() {
 
   function syncRooms() {
     const segments = house ? walls(house) : [];
+    const night = mode === 'walk' && time === 'night';
+    lights = night && house ? lightsByRoom(house) : new Map();
     const alive = new Set();
     for (const room of rooms()) {
       alive.add(room.id);
       const solids = solidsOf(room, segments);
       const wall = paint(room.wall).color, floor = paint(room.floor).color;
-      const key = JSON.stringify([mode, room.w, room.d, wall, floor, solids]);
+      const look = { wall, floor, wallPattern: room.wallPattern ?? 'plain', floorPattern: room.floorPattern ?? 'plain' };
+      const near = lights.get(room.id) ?? null;
+      const key = JSON.stringify([mode, room.w, room.d, look, solids, near]);
       const old = roomMeshes.get(room.id);
       if (old?.key === key) continue;
-      const geometry = roomGeometry(room, solids, wall, floor, mode);
+      const geometry = roomGeometry(room, solids, look, mode, near && ((x, y, z, n) => lightAt(near, x, y, z, n)));
       if (old) {
         old.mesh.geometry.dispose();
         old.mesh.geometry = geometry;
         old.key = key;
       } else {
-        const mesh = new Mesh(geometry, paintedMaterial);
+        const mesh = new Mesh(geometry, roomMaterial());
         mesh.name = `room ${room.id}`;
         mesh.renderOrder = ORDER.room;
         scene.add(mesh);
@@ -149,6 +171,33 @@ export function createHouseScene() {
       roomMeshes.delete(id);
     }
   }
+
+  // How bright a thing is drawn. At night glowing things show their full colours and the rest takes
+  // on the light around it, measured at its middle.
+  function tintOf(item, x, z) {
+    if (!lights.size) return DAYLIGHT;
+    const kind = itemKind(item.kind);
+    if (kind.glow) return SELF_LIT;
+    const room = rooms().find((r) => x >= r.x && x <= r.x + r.w && z >= r.z && z <= r.z + r.d) ?? find(rooms(), item.roomId);
+    return lightAt(lights.get(room.id), x - room.x, kind.h / 2, z - room.z);
+  }
+
+  function fillPools(byKind, pet) {
+    for (const kind of byKind.keys()) {
+      if (!itemPools.has(kind)) itemPools.set(kind, { pet, fill: createPool(scene, `item ${kind}`, itemGeometry(kind), paintedMaterial, ORDER.item) });
+    }
+    for (const [kind, pool] of itemPools) {
+      if (pool.pet !== pet) continue;
+      const { matrices = [], tints } = byKind.get(kind) ?? {};
+      pool.fill(matrices, tints);
+    }
+  }
+
+  const gather = (byKind, kind, matrix, tint) => {
+    if (!byKind.has(kind)) byKind.set(kind, { matrices: [], tints: [] });
+    byKind.get(kind).matrices.push(matrix);
+    byKind.get(kind).tints.push(tint);
+  };
 
   // Cheap enough to run on every drag step: it only moves things.
   function place() {
@@ -165,20 +214,51 @@ export function createHouseScene() {
     const byKind = new Map(), blobs = [];
     const turned = new Quaternion(), one = new Vector3(1, 1, 1);
     for (const item of items()) {
+      const { w, d, flat: lies, pet } = itemKind(item.kind);
+      if (pet && mode === 'walk') continue; // see placePets
       const corner = corners.get(item.roomId), moving = drag?.itemId === item.id;
       const x = moving ? drag.x : corner.x + item.x, z = moving ? drag.z : corner.z + item.z;
-      const layer = item.id === heldItem ? LAYER.held : corner.layer;
-      const { w, d } = itemKind(item.kind);
+      // A chosen thing comes to the front, except a rug: the furniture on it stays on it.
+      const layer = item.id === heldItem && !lies ? LAYER.held : corner.layer;
       turned.setFromAxisAngle(UP, (-item.rot * Math.PI) / 2);
-      if (!byKind.has(item.kind)) byKind.set(item.kind, []);
-      byKind.get(item.kind).push(new Matrix4().compose(lifted(x, 0, z, layer), turned, one));
-      blobs.push(new Matrix4().compose(lifted(x, 0.015, z, moving ? LAYER.shadow : corner.layer), turned, new Vector3(w + 0.36, 1, d + 0.36)));
+      gather(byKind, item.kind, new Matrix4().compose(lifted(x, 0, z, layer), turned, one), tintOf(item, x, z));
+      if (lies) continue;
+      blobs.push(new Matrix4().compose(lifted(x, SHADOW_Y, z, moving ? LAYER.shadow : corner.layer), turned, new Vector3(w + 0.36, 1, d + 0.36)));
     }
-    for (const kind of byKind.keys()) {
-      if (!itemPools.has(kind)) itemPools.set(kind, createPool(scene, `item ${kind}`, itemGeometry(kind), paintedMaterial, ORDER.item));
+    // In build mode pets are placed above like everything else.
+    const petKinds = new Map();
+    for (const kind of [...byKind.keys()]) {
+      if (!itemKind(kind).pet) continue;
+      petKinds.set(kind, byKind.get(kind));
+      byKind.delete(kind);
     }
-    for (const [kind, fill] of itemPools) fill(byKind.get(kind) ?? []);
+    fillPools(byKind, false);
     placeBlobs(blobs);
+    if (mode === 'walk') placePets();
+    else {
+      fillPools(petKinds, true);
+      placePetBlobs([]);
+    }
+  }
+
+  // Walk mode only, and the only thing that moves there, so it has its own small pools.
+  function placePets() {
+    const byKind = new Map(), blobs = [], one = new Vector3(1, 1, 1);
+    for (const item of items()) {
+      const { w, d, h, pet } = itemKind(item.kind);
+      if (!pet) continue;
+      const room = find(rooms(), item.roomId), at = pets?.get(item.id);
+      const x = at ? at.x : room.x + item.x, z = at ? at.z : room.z + item.z;
+      // Models face +z and yaw 0 faces -z, hence the half turn.
+      const turn = at ? at.yaw + Math.PI : (-item.rot * Math.PI) / 2;
+      // A little hop and sway in step with the distance walked.
+      const beat = at?.moving ? Math.sin(at.walked * STEPS) : 0;
+      const pose = new Quaternion().setFromEuler(new Euler(0, turn, beat * 0.09, 'YXZ'));
+      gather(byKind, item.kind, new Matrix4().compose(new Vector3(x, Math.abs(beat) * h * 0.08, z), pose, one), tintOf(item, x, z));
+      blobs.push(new Matrix4().compose(new Vector3(x, SHADOW_Y, z), new Quaternion().setFromAxisAngle(UP, turn), new Vector3(w + 0.2, 1, d + 0.2)));
+    }
+    fillPools(byKind, true);
+    placePetBlobs(blobs);
   }
 
   function markedArea() {
@@ -228,13 +308,21 @@ export function createHouseScene() {
 
   // Brings cameras and markers up to date and returns the camera to draw with.
   function prepare() {
-    const walking = mode === 'walk';
+    const walking = mode === 'walk', night = walking && time === 'night';
     sky.visible = walking;
     // Indoors, more light comes from below so the ceiling stays bright.
     daylight.intensity = walking ? 2.75 : 2.3;
+    daylight.color.set('#ffffff');
     daylight.groundColor.set(walking ? '#f4ece4' : '#e2d6cc');
     sun.intensity = walking ? 0.6 : 1.1;
     scene.background.set(walking ? SKY : GRASS);
+    sky.material.color.set('#ffffff');
+    ground.material.color.set('#ffffff');
+    if (night) {
+      for (const c of [daylight.color, daylight.groundColor]) c.multiply(DUSK_COLOR);
+      sun.intensity = 0;
+      for (const c of [scene.background, sky.material.color, ground.material.color]) c.multiply(NIGHT);
+    }
     const camera = walking ? walkCamera : buildCamera;
     const width = cam.width || 1, height = cam.height || 1;
     if (walking) {
@@ -282,6 +370,35 @@ export function createHouseScene() {
     return true;
   }
 
+  function setTime(next) {
+    if (next !== 'day' && next !== 'night') throw new ViewError('BAD_INPUT', `Unknown time "${String(next)}"`);
+    if (next === time) return false;
+    time = next;
+    if (mode !== 'walk') return false;
+    syncRooms();
+    place();
+    return true;
+  }
+
+  // Returns whether the picture changed, so nothing is drawn while all pets rest. Ids that are not
+  // in the house are skipped; pets that are not in the list stay at their item's spot.
+  function setPets(list) {
+    if (list != null && !Array.isArray(list)) throw new ViewError('BAD_INPUT', 'setPets needs a list or null');
+    const next = list == null ? null : new Map(list.map((pet) => {
+      const { itemId, x, z, yaw, moving } = target(pet ?? 0, 'setPets');
+      if (typeof itemId !== 'string' || typeof moving !== 'boolean') throw new ViewError('BAD_INPUT', 'a pet needs an itemId and moving as true or false');
+      const was = pets?.get(itemId);
+      const walked = was ? (was.walked + Math.hypot(x - was.x, z - was.z)) % ((Math.PI * 2) / STEPS) : 0;
+      return [itemId, { x: finite(x, 'x'), z: finite(z, 'z'), yaw: finite(yaw, 'yaw'), moving, walked }];
+    }));
+    const same = next?.size === pets?.size
+      && [...(next ?? [])].every(([id, a]) => { const b = pets.get(id); return b && a.x === b.x && a.z === b.z && a.yaw === b.yaw && a.moving === b.moving; });
+    pets = next;
+    if (same || mode !== 'walk') return false;
+    placePets();
+    return true;
+  }
+
   const target = (t, what) => {
     if (typeof t !== 'object') throw new ViewError('BAD_INPUT', `${what} needs an object or null`);
     return t;
@@ -319,8 +436,14 @@ export function createHouseScene() {
   function pickItem(x, z) {
     const slack = Math.min(14 / cam.scale, 0.45); // about half a fingertip, less than a step in the house
     // Where several things are under the finger, the chosen one comes first, then small things, which
-    // have no other place to be touched, then the one in front.
-    const rank = (item, distance) => (item.id === selection?.itemId ? 2 : distance === 0 && Math.max(itemKind(item.kind).w, itemKind(item.kind).d) <= SMALL ? 1 : 0);
+    // have no other place to be touched, then other things that stand, then rugs. A finger just beside
+    // a thing that stands on a rug still means that thing.
+    const rank = (item, distance) => {
+      if (item.id === selection?.itemId) return 3;
+      const { w, d, flat: lies } = itemKind(item.kind);
+      if (lies) return 0;
+      return distance === 0 && Math.max(w, d) <= SMALL ? 2 : distance <= slack / 2 ? 1 : 0;
+    };
     let best = null;
     for (const item of items()) {
       const r = itemRect(house, item), h = itemKind(item.kind).h;
@@ -361,7 +484,7 @@ export function createHouseScene() {
   }
 
   return {
-    scene, prepare, setHouse, setMode, setSelection, preview, setWalker, pick, frameHouse, setSize,
+    scene, prepare, setHouse, setMode, setTime, setPets, setSelection, preview, setWalker, pick, frameHouse, setSize,
     toScreen: (x, z) => toCanvas(cam, finite(x, 'x'), finite(z, 'z')),
     panBy(dx, dy) {
       finite(dx, 'dx');

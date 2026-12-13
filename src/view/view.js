@@ -2,7 +2,8 @@
 //
 // Who draws: the view does. Every change asks for one animation frame and that frame calls render(),
 // so callers never have to. render() is public for a caller that wants the picture right now; it
-// draws only when something changed, so calling it in a loop as well costs nothing.
+// draws only when something changed, so calling it in a loop as well costs nothing. Between setBusy(true) and setBusy(false) every frame
+// is drawn.
 //
 // The canvas must get its size from CSS. The view follows size changes by itself where the browser
 // has ResizeObserver; resize() does the same on request.
@@ -32,6 +33,7 @@ export function createView(canvas, makeRenderer = (options) => new WebGLRenderer
   let dirty = false;
   let asked = false;
   let lost = false;
+  let busy = false;
   let ratio = 0;
   let sized = false;
   let cap = MAX_PIXEL_RATIO;
@@ -44,6 +46,7 @@ export function createView(canvas, makeRenderer = (options) => new WebGLRenderer
     asked = true;
     requestAnimationFrame(() => {
       asked = false;
+      if (busy) changed(); // keeps going until setBusy(false)
       render();
     });
   }
@@ -51,17 +54,18 @@ export function createView(canvas, makeRenderer = (options) => new WebGLRenderer
   function render() {
     if (!dirty || lost || !sized) return;
     dirty = false;
+    const start = performance.now();
     renderer.render(house.scene, house.prepare());
-    watchSpeed();
+    watchSpeed(start);
   }
 
-  // Times the step from a picture to the next animation frame, which comes late when drawing is slow.
+  // Times the step from the start of a picture to the next animation frame, which comes late when
+  // drawing is slow.
   // The time between pictures would not do: a finger that moves slowly asks for few of them.
   // The middle value of a sample counts, so single hiccups do not matter.
-  function watchSpeed() {
+  function watchSpeed(start) {
     if (timing || typeof requestAnimationFrame !== 'function' || !COARSER.some((step) => step < ratio)) return;
     timing = true;
-    const start = performance.now();
     requestAnimationFrame(() => {
       timing = false;
       const took = performance.now() - start;
@@ -117,6 +121,16 @@ export function createView(canvas, makeRenderer = (options) => new WebGLRenderer
     setHouse(next) { if (house.setHouse(next)) changed(); },
     setSelection(next) { house.setSelection(next); changed(); },
     setMode(mode) { if (house.setMode(mode)) changed(); },
+    setTime(time) { if (house.setTime(time)) changed(); },
+    setPets(list) { if (house.setPets(list)) changed(); },
+    // Draws every frame while something is dragged. Pictures that come one at a time, with time to
+    // spare in between, say little about whether the phone keeps up.
+    setBusy(next) {
+      if (typeof next !== 'boolean') throw new ViewError('BAD_INPUT', 'setBusy needs true or false');
+      if (next === busy) return;
+      busy = next;
+      if (busy) changed();
+    },
     setWalker(walker) { house.setWalker(walker); changed(); },
     preview(next) { if (house.preview(next)) changed(); },
     // pick, toScreen and the camera moves below work on the build-mode camera, in either mode.

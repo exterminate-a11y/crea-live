@@ -25,7 +25,8 @@ function open(t, { width = 375, height = 600, left = 0, top = 0, ratio = 3 } = {
 
 test('has exactly the documented methods', (t) => {
   assert.deepEqual(Object.keys(open(t).view).sort(), [
-    'frameHouse', 'panBy', 'pick', 'preview', 'render', 'resize', 'setHouse', 'setMode', 'setSelection', 'setWalker', 'toScreen', 'zoomBy',
+    'frameHouse', 'panBy', 'pick', 'preview', 'render', 'resize', 'setBusy', 'setHouse', 'setMode', 'setPets', 'setSelection', 'setTime', 'setWalker',
+    'toScreen', 'zoomBy',
   ]);
 });
 
@@ -42,7 +43,7 @@ test('draws by itself once per frame, and only after a change', (t) => {
   for (const change of [
     () => view.zoomBy(1.1, 5, 5), () => view.frameHouse(), () => view.setSelection(null),
     () => view.preview({ roomId: house.rooms[0].id, x: 1, z: 1, ok: true }), () => view.preview(null),
-    () => view.setMode('walk'), () => view.setWalker({ x: 1, z: 1, yaw: 0, pitch: 0 }), () => view.setMode('build'),
+    () => view.setMode('walk'), () => view.setWalker({ x: 1, z: 1, yaw: 0, pitch: 0 }), () => view.setTime('night'), () => view.setMode('build'),
   ]) { change(); expect(1, change.toString()); }
   view.panBy(1, 1); view.render();
   assert.equal(log.draws - draws, 1, 'render() draws right away');
@@ -146,4 +147,49 @@ test('slow drawing makes the picture coarser step by step; a slow finger, hiccup
   move(100, 90);
   assert.deepEqual(log.ratios, [2, 1.5, 1]);
   assert.deepEqual(log.sizes.at(-1), [375, 600, false]);
+});
+
+test('while busy every frame is drawn, and a slow drag makes the picture coarser', (t) => {
+  const { view, log, frame, queue } = open(t);
+  let clock = 0, cost = 16;
+  t.mock.method(performance, 'now', () => clock);
+  view.setHouse(house);
+  frame(); frame();
+  // Twenty frames go by for each time the finger moves.
+  const drag = (moves) => {
+    for (let i = 0; i < moves; i++) {
+      view.preview({ roomId: house.rooms[0].id, x: i, z: 0, ok: true });
+      for (let k = 0; k < 20; k++) { clock += cost; frame(); }
+    }
+  };
+  let draws = log.draws;
+  view.setBusy(true);
+  drag(20);
+  assert.equal(log.draws - draws, 400, 'one picture a frame');
+  assert.deepEqual(log.ratios, [2], 'a slow finger on a fast phone changes nothing');
+  cost = 90;
+  drag(3);
+  assert.deepEqual(log.ratios, [2, 1.5]);
+  view.preview(null);
+  view.setBusy(false);
+  frame(); frame();
+  draws = log.draws;
+  for (let i = 0; i < 5; i++) frame();
+  assert.equal(log.draws, draws, 'at rest again');
+  assert.equal(queue.length, 0);
+});
+
+test('busy drawing stops while WebGL is lost and goes on afterwards', (t) => {
+  const { view, canvas, log, frame, queue } = open(t);
+  view.setBusy(true);
+  frame();
+  canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+  const draws = log.draws;
+  for (let i = 0; i < 4; i++) frame();
+  assert.equal(log.draws, draws);
+  assert.equal(queue.length, 0);
+  canvas.dispatchEvent(new Event('webglcontextrestored'));
+  for (let i = 0; i < 4; i++) frame();
+  assert.equal(log.draws, draws + 4);
+  for (const v of [null, undefined, 0, 1, '', 'yes']) assert.throws(() => view.setBusy(v), { code: 'BAD_INPUT' });
 });

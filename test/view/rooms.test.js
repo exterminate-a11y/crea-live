@@ -4,19 +4,20 @@ import { DOOR_H, doors, WALL_H, WALL_T } from '../../src/model/layout.js';
 import { WALKER_R } from '../../src/model/walk.js';
 import { addRoom, createHouse, paintRoom } from '../../src/model/house.js';
 import { paint } from '../../src/model/catalog.js';
-import { Color } from '../../vendor/three/three.module.js';
+import { Color, Raycaster, Vector3 } from '../../vendor/three/three.module.js';
 import { createHouseScene } from '../../src/view/scene.js';
-import { BUILD_WALL_H } from '../../src/view/rooms.js';
+import { BUILD_WALL_H, FRAME_T, FRAME_W } from '../../src/view/rooms.js';
 import { walkFov } from '../../src/view/camera.js';
 import { bigHouse, cast, visibleMeshes } from './helpers.js';
 
 const house = bigHouse(10, 0);
 const EYE = 1.5;
 
-function roomMeshes(mode) {
+function roomMeshes(mode, house_ = house, time = 'day') {
   const view = createHouseScene();
   view.setSize(375, 700);
-  view.setHouse(house);
+  view.setHouse(house_);
+  view.setTime(time);
   view.setMode(mode);
   view.prepare();
   view.scene.updateMatrixWorld();
@@ -41,7 +42,7 @@ function* wallPoints() {
           off = Math.min(off, Math.abs((alongX ? at[0] - door.x : at[1] - door.z)) - door.width / 2);
         }
         if (Math.abs(off) < 0.02) continue; // exactly on the edge of an opening
-        yield { at, out, door: off < 0 };
+        yield { at, out, door: off < 0, framed: off > 0 && off < FRAME_W };
       }
     }
   }
@@ -51,7 +52,7 @@ test('walk mode: doorways are open up to the door height and everything else is 
   const meshes = roomMeshes('walk');
   assert.equal(meshes.length, 10);
   let open = 0, closed = 0;
-  for (const { at, out, door } of wallPoints()) {
+  for (const { at, out, door, framed } of wallPoints()) {
     for (const y of [0.02, 0.1, 1, EYE, DOOR_H - 0.05, DOOR_H + 0.05, WALL_H - 0.02]) {
       const from = [at[0] - out[0] * WALKER_R, y, at[1] - out[1] * WALKER_R];
       const to = [at[0] + out[0] * (WALL_T * 2 + WALKER_R), y, at[1] + out[1] * (WALL_T * 2 + WALKER_R)];
@@ -60,7 +61,8 @@ test('walk mode: doorways are open up to the door height and everything else is 
         assert.equal(hit, Infinity, `blocked doorway at ${at} height ${y}`);
         open++;
       } else {
-        assert.ok(Math.abs(hit - WALKER_R) < 1e-4, `hole in the wall at ${at} height ${y}`);
+        const frame = (door || framed) && y < DOOR_H + FRAME_W ? FRAME_T : 0; // door frames stand out a little
+        assert.ok(Math.abs(hit - (WALKER_R - frame)) < 1e-4, `hole in the wall at ${at} height ${y}`);
         closed++;
       }
     }
@@ -97,6 +99,8 @@ test('build mode: the wall tops are whole, corners included', () => {
       const [along, across] = door.axis === 'x' ? [at[0] - door.x, at[1] - door.z] : [at[1] - door.z, at[0] - door.x];
       return Math.abs(along) < door.width / 2 && Math.abs(across) < WALL_T;
     });
+    const onEdge = all.some((door) => Math.abs(Math.abs(door.axis === 'x' ? at[0] - door.x : at[1] - door.z) - door.width / 2) < 1e-6);
+    if (onEdge) continue;
     const height = 5 - cast(meshes, [at[0], 5, at[1]], [at[0], -1, at[1]]);
     assert.ok(Math.abs(height - (wall < WALL_T && !inDoor ? BUILD_WALL_H : 0)) < 1e-4, `height ${height} at ${at}`);
   }
@@ -159,5 +163,52 @@ test('the view cannot cut into a wall the walker touches, on any screen shape', 
     const v = Math.tan((walkFov(aspect) * Math.PI) / 360);
     const corner = 0.05 * Math.hypot(1, v, v * aspect);
     assert.ok(corner < 0.1, `aspect ${aspect}: ${corner}`);
+  }
+});
+
+// Pieces that share only part of an edge can let a thin line of background through.
+test('no corner of a surface lies in the middle of another edge in the same plane', () => {
+  for (const [mode, time] of [['walk', 'day'], ['walk', 'night'], ['build', 'day']]) {
+    for (const mesh of roomMeshes(mode, bigHouse(10, 12), time)) {
+      const { position, normal } = mesh.geometry.attributes, { index } = mesh.geometry, planes = new Map();
+      for (let i = 0; i < index.count; i += 3) {
+        const ids = [0, 1, 2].map((k) => index.getX(i + k));
+        const n = [0, 1, 2].map((c) => Math.round(normal.array[ids[0] * 3 + c])), axis = n.findIndex((c) => c !== 0);
+        const key = [axis, n[axis], position.array[ids[0] * 3 + axis].toFixed(4)].join();
+        if (!planes.has(key)) planes.set(key, { points: new Map(), edges: new Map() });
+        const p = ids.map((id) => [0, 1, 2].filter((c) => c !== axis).map((c) => position.array[id * 3 + c]));
+        for (const q of p) planes.get(key).points.set(q.join(), q);
+        [0, 1, 2].forEach((k) => planes.get(key).edges.set([p[k], p[(k + 1) % 3]].join(), [p[k], p[(k + 1) % 3]]));
+      }
+      for (const [key, { points, edges }] of planes) for (const [a, b] of edges.values()) {
+        const dx = b[0] - a[0], dy = b[1] - a[1], length = Math.hypot(dx, dy);
+        for (const p of points.values()) {
+          const along = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length, off = Math.abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / length;
+          assert.ok(off > 1e-4 || along < 1e-4 || along > length - 1e-4, `${mode} ${time} ${mesh.name} plane ${key} at ${p}`);
+        }
+      }
+    }
+  }
+});
+
+test('a door frame goes through both walls in one piece, and no wall ends at the seam', () => {
+  const meshes = roomMeshes('walk'), near = WALL_T + FRAME_T;
+  for (const door of doors(house)) {
+    const spot = (along, across, y) => (door.axis === 'x' ? [door.x + along, y, door.z + across] : [door.x + across, y, door.z + along]);
+    const pieces = new Set();
+    for (const side of [-1, 1]) for (let v = -near + 0.005; v < near; v += 0.03) for (const y of [0.1, 1.3, 2]) {
+      const hit = new Raycaster(new Vector3(...spot(0, v, y)), new Vector3(...spot(side, 0, 0)).sub(new Vector3(...spot(0, 0, 0))).normalize()).intersectObjects(meshes)[0];
+      assert.ok(Math.abs(hit.distance - door.width / 2) < 1e-4);
+      pieces.add(hit.object.name);
+    }
+    assert.equal(pieces.size, 1);
+  }
+  // The plane where two rooms meet is crossed by frames and floors but holds no wall of its own.
+  for (const r of house.rooms) {
+    const { position, normal } = meshes.find((m) => m.name === `room ${r.id}`).geometry.attributes;
+    for (let i = 0; i < position.count; i++) {
+      assert.ok(!(Math.abs(normal.getX(i)) > 0.5 && [0, r.w].includes(position.getX(i))));
+      assert.ok(!(Math.abs(normal.getZ(i)) > 0.5 && [0, r.d].includes(position.getZ(i))));
+    }
   }
 });
