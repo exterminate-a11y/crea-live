@@ -260,6 +260,20 @@ test('a new room keeps its doorway out of furniture when there is a spot for tha
   }
 });
 
+test('a flat item in front of a new doorway does not change where a room goes', () => {
+  for (const { w, d } of ROOM_TYPES) for (const { id: type } of ROOM_TYPES) {
+    const bare = h.addRoom(plan([[0, 0, w, d]]), type, 'r1').house;
+    const [door] = doors(bare);
+    for (const { kind } of ITEMS.filter((i) => i.flat)) {
+      const { house, id } = h.addItem(plan([[0, 0, w, d]]), kind, 'r1', door.x, door.z);
+      assert.ok(inDoorway({ ...bare, items: house.items }, item(house, id)), `${kind} reaches the doorway`);
+      const added = h.addRoom(house, type, 'r1').house;
+      assert.deepEqual([added.rooms[1].x, added.rooms[1].z], [bare.rooms[1].x, bare.rooms[1].z], `${type} beside ${w} by ${d} with ${kind}`);
+      assert.deepEqual(added.items, house.items);
+    }
+  }
+});
+
 test('rooms can still be added at the edge of the world', () => {
   for (const [x, z] of [[-200, -200], [196, 196], [-200, 196], [196, 0]]) {
     const { house } = h.addRoom(plan([[x, z, 4, 4]]), 'living');
@@ -424,6 +438,43 @@ test('an item added at a position goes to the nearest free spot, with the middle
       if (!added.id) assert.equal(spots.length, 0);
       else assert.ok(Math.abs(away(item(added.house, added.id)) - Math.min(...(unturned.length ? unturned : spots).map(away))) < 1e-9, `seed ${seed}`);
     }
+  }
+});
+
+test('a flat item added without a position goes to the free spot nearest to the middle, whatever stands there', () => {
+  for (const { id: type, w, d } of ROOM_TYPES) for (const { kind } of ITEMS.filter((i) => i.flat)) {
+    let house = newRoom(type);
+    for (let n = 0; n < 3; n++) {
+      const away = (spot) => Math.hypot(spot.x - w / 2, spot.z - d / 2);
+      const spots = legalSpots(house, kind, 'r1');
+      const unturned = spots.filter((spot) => spot.rot === 0);
+      const added = h.addItem(house, kind, 'r1');
+      assert.equal(added.id === null, spots.length === 0);
+      if (added.id) assert.equal(away(item(added.house, added.id)), Math.min(...(unturned.length ? unturned : spots).map(away)), `${kind} ${n + 1} in ${type}`);
+      house = h.addItem(added.house, 'lamp', 'r1').house;
+    }
+  }
+});
+
+test('a standing item added without a position may be turned although it would fit unturned, to leave more floor', () => {
+  let turned = 0;
+  for (const { id: type, w, d } of ROOM_TYPES) for (const pair of neighbourPairs(w, d).filter((_, i) => i % 25 === 0)) {
+    let house = newRoom(type, pair);
+    for (const kind of suited(type)) {
+      const fits = legalSpots(house, kind, 'r1').some((spot) => spot.rot === 0);
+      const added = h.addItem(house, kind, 'r1');
+      if (fits && added.id && item(added.house, added.id).rot === 1) turned++;
+      house = added.house;
+    }
+  }
+  assert.ok(turned > 0);
+});
+
+test('a standing item added without a position is not turned when that leaves no more floor', () => {
+  for (const [type, kind] of [['bedroom', 'pool'], ['gameroom', 'bed'], ['gameroom', 'bunk']]) {
+    const room = h.addRoom(h.createHouse(), type);
+    const added = h.addItem(room.house, kind, room.id);
+    assert.equal(item(added.house, added.id).rot, 0, `${kind} in a ${type}`);
   }
 });
 

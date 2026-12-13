@@ -6,6 +6,7 @@ import { createHouseScene } from '../../src/view/scene.js';
 import { WORDS } from '../../src/ui/words.js';
 import { createStore } from '../../src/model/store.js';
 import { GROUPS, ITEMS, PAINTS, PATTERNS } from '../../src/model/catalog.js';
+import { addRoom, createHouse, removeRoom, renameHouse } from '../../src/model/house.js';
 
 const WIDTH = 320;
 const HEIGHT = 568;
@@ -99,6 +100,8 @@ function click(label) {
   clock += 1000;
   runFrames();
 }
+const press = (node) => { clock += 1000; fire(node, 'click'); clock += 1000; runFrames(); };
+const dismiss = () => { for (let i = 0; i < 9 && !classed('note').hidden; i++) press(classed('note-ok')); };
 const finger = (type, id, x, y, target = ids.view) => fire(target, type, { pointerId: id, clientX: x, clientY: y, pointerType: 'touch', button: 0 });
 
 test('without WebGL there is a message instead of a blank page', () => {
@@ -439,6 +442,36 @@ test('when storage fails a message and a warning button appear, and retrying cle
   assert.notEqual(saved().rooms[0].floor, 'red');
 });
 
+/** Changes the open house, or with no change given removes it, as another tab would. */
+function elsewhere(change) {
+  const other = createStore(win.localStorage);
+  const { house } = other.load();
+  assert.equal((change ? other.save(change(house)) : other.remove(house.id)).ok, true);
+  fire(win, 'storage');
+  return other;
+}
+
+test('the message about a house removed in another tab comes with the warning button, which brings it back', () => {
+  const warn = classed('warn');
+  click('Walk in my house');
+  click('Back to building');
+  dismiss();
+  assert.equal(warn.hidden, true);
+  const mine = saved();
+  const other = elsewhere(null);
+  assert.equal(classed('note').hidden, false);
+  assert.equal(classed('note-text').textContent, WORDS.save.removed);
+  assert.ok(WORDS.save.removed.includes(warn.children[0].textContent));
+  assert.equal(warn.hidden, false);
+  fire(win, 'pagehide');
+  fire(win, 'pageshow');
+  assert.equal(other.list().houses.length, 0, 'it does not come back by itself');
+  click('Not saved. Tap to try again.');
+  assert.deepEqual(saved(), mine);
+  assert.equal(warn.hidden, true);
+  dismiss();
+});
+
 test('day and night can be switched with a thumb on the joystick, once per tap', () => {
   click('Walk in my house');
   assert.deepEqual(times, []);
@@ -562,12 +595,10 @@ const cardOf = (name) => {
   assert.ok(found, `no card "${name}"`);
   return found;
 };
-const press = (node) => { clock += 1000; fire(node, 'click'); clock += 1000; runFrames(); };
 const part = (card, label) => [...card.all()].find((n) => n.attrs['aria-label'] === label);
 const open = (name) => press(cardOf(name).children[0]);
 const names = () => cards().map((c) => textsIn(c).find((t) => ![WORDS.openNow, '🌱', '🩹', '🎁'].includes(t)));
 const submit = () => { clock += 1000; const e = fire(classed('name-form'), 'submit'); clock += 1000; return e; };
-const dismiss = () => { for (let i = 0; i < 9 && !classed('note').hidden; i++) press(classed('note-ok')); };
 
 test('my houses: the list, a new house in one tap, and back in one tap', () => {
   dismiss();
@@ -799,6 +830,177 @@ test('the buttons in the top row are in the order the stylesheet counts on', () 
   assert.deepEqual(classed('top').children.map((n) => n.attrs['aria-label']), [
     'My houses', 'Undo', 'Redo', 'Not saved. Tap to try again.', 'Walk in my house',
   ]);
+});
+
+// --- another tab ---
+
+test('what another tab did to the open house comes in when the page is shown again, or at once while it is in sight', () => {
+  const show = (on) => { doc.hidden = !on; fire(doc, 'visibilitychange'); };
+  const change = () => {
+    const other = createStore(win.localStorage);
+    const next = renameHouse(addRoom(other.load().house, 'living').house, `Tab ${clock}`);
+    assert.equal(other.save(next).ok, true);
+    return next;
+  };
+  const ways = {
+    'shown again': () => { show(false); return () => show(true); },
+    'brought back by the browser': () => { fire(win, 'pagehide'); return () => fire(win, 'pageshow', { persisted: true }); },
+    'in sight': () => () => fire(win, 'storage'),
+    'hidden, then shown': () => { show(false); return () => { fire(win, 'storage'); assert.equal(labelled('Undo').disabled, false, 'not yet'); show(true); }; },
+  };
+  for (const [name, leave] of Object.entries(ways)) {
+    click('Rooms');
+    click('Add a room');
+    click('Kitchen');
+    const back = leave();
+    const theirs = change();
+    assert.equal(labelled('Undo').disabled, false);
+    back();
+    runFrames();
+    assert.equal(labelled('Undo').disabled, true, `${name}: a new history`);
+    assert.equal(labelled('Delete').hidden, true);
+    click('Add a room');
+    click('Bathroom');
+    assert.equal(saved().rooms.length, theirs.rooms.length + 1, name);
+    assert.equal(saved().name, theirs.name);
+  }
+});
+
+test('a finger on the glass and open cards do no harm when another tab saves', () => {
+  click('Rooms');
+  const [{ id }] = saved().rooms;
+  clock += 1000;
+  const p = middle();
+  finger('pointerdown', 1, p.x, p.y); // this tap never ends on the room that goes
+  elsewhere((house) => removeRoom(house, id));
+  let now = JSON.stringify(saved());
+  finger('pointerup', 1, p.x, p.y);
+  runFrames();
+  assert.equal(labelled('Delete').hidden, true);
+  assert.equal(JSON.stringify(saved()), now);
+
+  click('Furniture');
+  click('Add furniture');
+  assert.equal(classed('sheet').hidden, false);
+  elsewhere((house) => house.rooms.reduce((left, room) => removeRoom(left, room.id), house));
+  now = JSON.stringify(saved());
+  assert.equal(classed('sheet').hidden, true, 'there is no room for the cards any more');
+  runFrames();
+  assert.equal(JSON.stringify(saved()), now);
+  assert.equal(classed('start').hidden, false);
+});
+
+test('a save in another tab does not stop the walker', () => {
+  click('Rooms');
+  click('Add a room');
+  click('Bedroom');
+  click('Walk in my house');
+  finger('pointerdown', 1, 60, 480);
+  finger('pointermove', 1, 60, 420);
+  elsewhere((house) => addRoom(house, 'living').house);
+  assert.ok(classed('stick').classes.has('on'));
+  finger('pointerup', 1, 60, 420);
+  assert.equal(labelled('Undo').disabled, false);
+  click('Back to building');
+  assert.equal(labelled('Undo').disabled, true);
+  assert.equal(saved().rooms.length, 2);
+});
+
+test('my houses follows another tab, and a tap meant for the old list only shows the new one', () => {
+  const other = createStore(win.localStorage);
+  const add = (name) => {
+    const house = addRoom(createHouse({ name }), 'bedroom').house;
+    assert.equal(other.save(house).ok, true);
+    return house;
+  };
+  const here = saved();
+  const [red, blue] = [add('Red'), add('Blue')];
+  other.open(here.id);
+  click('My houses');
+  const before = names();
+  assert.ok(before.includes('Red') && before.includes('Blue'));
+  const content = classed('houses-body');
+  content.scrollTop = 77;
+  fire(win, 'storage');
+  assert.equal(content.scrollTop, 77);
+  const card = cardOf('Blue');
+  assert.equal(cardOf('Blue'), card, 'nothing is drawn again without a change');
+
+  other.remove(red.id);
+  fire(win, 'storage');
+  assert.deepEqual(names(), before.filter((n) => n !== 'Red'));
+  assert.equal(content.scrollTop, 77, 'it stays where the player was');
+  assert.ok(textsIn(classed('bring-back')).includes(`${WORDS.bringBack} Red`));
+  fire(cardOf('Blue').children[0], 'click');
+  assert.equal(screen().hidden, false, 'a tap right after the change could be meant for something else');
+
+  // The browser has not told about this one yet.
+  const old = classed('bring-back');
+  other.remove(blue.id);
+  press(old);
+  assert.equal(other.removed().name, 'Blue', 'nothing came back');
+  assert.deepEqual(names(), before.filter((n) => !['Red', 'Blue'].includes(n)));
+  assert.ok(textsIn(classed('bring-back')).includes(`${WORDS.bringBack} Blue`));
+  press(classed('bring-back'));
+  assert.ok(names().includes('Blue'));
+  const stale = cardOf('Blue').children[0];
+  other.remove(blue.id);
+  press(stale);
+  assert.equal(screen().hidden, false);
+  assert.ok(!names().includes('Blue'));
+  assert.equal(classed('note').hidden, true);
+  press(classed('bring-back'));
+  click('Go back');
+});
+
+test('the question before removing a house changes along with another tab', () => {
+  const other = createStore(win.localStorage);
+  const { house: blue } = other.open(other.list().houses.find(({ name }) => name === 'Blue').id);
+  other.open(houses.list().houses.find(({ name }) => name !== 'Blue' && name !== 'Castle').id);
+  click('My houses');
+  press(part(cardOf('Blue'), WORDS.remove));
+  other.rename(blue.id, 'Green');
+  press(classed('really'));
+  assert.equal(classed('houses-title').textContent, WORDS.removing, 'it asks again');
+  assert.ok(textsIn(classed('ask')).includes('Green'));
+  const { house: spare } = addRoom(createHouse({ name: 'Spare' }), 'bedroom');
+  other.save(spare);
+  other.remove(spare.id);
+  press(classed('really'));
+  assert.ok(textsIn(classed('ask')).includes(WORDS.lastChance('Spare')), 'and tells what is given up now');
+  other.remove(blue.id);
+  fire(win, 'storage');
+  assert.equal(classed('houses-title').textContent, WORDS.houses, 'it is gone already');
+  press(classed('bring-back'));
+  click('Go back');
+});
+
+test('a name that is being typed stays when another tab changes the houses, and goes to the house on the screen', () => {
+  const { setItem } = win.localStorage;
+  for (const n of [-1, 0]) {
+    click('My houses');
+    open(names().at(n));
+  }
+  win.localStorage.setItem = () => { throw new Error('no'); };
+  click('Add a room');
+  click('Bathroom');
+  win.localStorage.setItem = setItem;
+  dismiss();
+  const { id } = saved();
+  const rooms = saved().rooms.length;
+  click('My houses');
+  press([...cards().find((c) => c.className === 'house open').all()].find((n) => n.attrs['aria-label'] === 'Change the name'));
+  classed('name-input').value = 'Mine';
+  elsewhere((house) => renameHouse(house, 'Theirs'));
+  assert.equal(classed('name-input').value, 'Mine');
+  submit();
+  const now = houses.list().houses;
+  assert.equal(now.find((h) => h.id === id).name, 'Theirs');
+  assert.equal(now.find((h) => h.name === 'Mine').house.rooms.length, rooms + 1);
+  assert.ok(textsIn(cardOf('Mine')).includes(WORDS.openNow));
+  assert.equal(classed('note-text').textContent, WORDS.twoTabs.changed);
+  dismiss();
+  click('Go back');
 });
 
 // Last, because it starts the app a second time.

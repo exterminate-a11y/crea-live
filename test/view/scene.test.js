@@ -377,6 +377,9 @@ test('bad input is an error with a code and leaves the view as it was', () => {
   for (const v of [{ x: 0, z: 0, ok: true }, { roomId: 'a', itemId: 'b', x: 0, z: 0, ok: true }, { roomId: 'a', x: 0, z: 0 }]) assert.throws(() => view.preview(v), bad);
   for (const v of ['', 'gone', null, undefined, 0, NaN, {}, Symbol('r'), house.rooms[0]]) assert.throws(() => view.frameRoom(v), { name: 'ViewError', ...bad });
   assert.deepEqual(view.toScreen(1, 1), before);
+  // Nor does it count as a camera move: a new screen size still frames the whole house.
+  view.setSize(667, 375);
+  assert.deepEqual(view.toScreen(1, 1), open(house, [667, 375]).toScreen(1, 1));
 });
 
 test('a resized room gets a new shape', () => {

@@ -21,6 +21,11 @@ const newer = JSON.stringify({ ...a, id: 'future', name: 'From the future', vers
 const ids = (storage) => createStore(storage).list().houses.map(({ id }) => id);
 const houses = (storage) => createStore(storage).list().houses.map((entry) => entry.house);
 const copy = (storage) => memory(Object.fromEntries(storage.data));
+/** Saves over a stored house, which a store has to read first. */
+const edit = (store, next) => {
+  store.open(next.id);
+  return store.save(next);
+};
 
 /** A storage holding these houses. */
 function filled(...all) {
@@ -46,7 +51,7 @@ test('the store keeps several houses apart', () => {
   assert.deepEqual(createStore(storage).load(), { house: b, problem: null });
 
   const others = [...storage.data].filter(([key]) => key !== keyOf('a') && key !== 'crea-live.open');
-  assert.deepEqual(store.save(changed(a)), OK);
+  assert.deepEqual(edit(store, changed(a)), OK);
   for (const [key, text] of others) assert.equal(storage.data.get(key), text, key);
   assert.deepEqual(ids(storage), ['b', 'a', 'c'], 'saving keeps the order');
   assert.deepEqual(createStore(storage).load().house, changed(a));
@@ -63,7 +68,7 @@ test('the last removed house can be put back in its place', () => {
   assert.deepEqual(store.open('a'), { house: null, problem: 'missing' });
   assert.deepEqual(store.remove('a'), { ok: false, problem: 'missing' });
   assert.deepEqual(store.remove('b'), OK);
-  assert.equal(storage.data.has(keyOf('a')), false, 'only the last one is kept');
+  assert.match(storage.data.get(keyOf('a')), /^\d+ \d{4} gone$/, 'only the last one is kept');
   assert.deepEqual(createStore(storage).restore(), { ok: true, problem: null, id: 'b' });
   assert.equal(store.removed(), null);
   assert.deepEqual(houses(storage), [b, c]);
@@ -98,7 +103,7 @@ test('a house that cannot be read is listed, stays as it is, and can be removed 
       assert.equal(storage.data.get(keyOf('odd')), text);
       assert.deepEqual(store.remove('odd'), OK);
       assert.deepEqual(store.removed(), { id: 'odd', name, house: null });
-      assert.deepEqual(store.save({ ...c, id: 'odd' }), { ok: false, problem });
+      assert.deepEqual(store.save({ ...c, id: 'odd' }), { ok: false, problem: 'removed' });
       assert.equal(store.restore().id, 'odd');
       assert.ok(storage.data.get(keyOf('odd')).endsWith(save));
       assert.deepEqual(store.open('odd'), { house: null, problem });
@@ -125,9 +130,10 @@ test('two stores over the same storage see each other\'s houses', () => {
   assert.deepEqual(two.list(), one.list());
   assert.deepEqual(houses(storage), [changed(a), b, c]);
   two.remove('a');
-  one.save(changed(a, 'Still open here'));
-  assert.equal(two.removed(), null);
-  assert.deepEqual(houses(storage), [changed(a, 'Still open here'), b, c]);
+  one.open('a');
+  assert.deepEqual(one.save(changed(a, 'Still open here')), { ok: false, problem: 'removed' });
+  assert.deepEqual(two.removed().house, changed(a));
+  assert.deepEqual(houses(storage), [b, c]);
 });
 
 test('keys of other things are not taken for houses', () => {
@@ -189,7 +195,7 @@ test('the old house is there from the start, and its key and the backups are lef
     assert.deepEqual(store.save(b), OK);
     assert.deepEqual(store.remove('a'), OK);
     assert.deepEqual(ids(storage), ['b'], kind);
-    assert.equal(storage.data.has(keyOf(entry.id)), false);
+    assert.match(storage.data.get(keyOf(entry.id)), / gone$/);
     untouched();
   }
 });
@@ -197,7 +203,7 @@ test('the old house is there from the start, and its key and the backups are lef
 test('the old house can be changed or removed straight away, and is there once', () => {
   for (const [text, old] of [OLD_SAVES['version 1'], OLD_SAVES['version 2']]) {
     const saved = memory({ [OLD]: text });
-    assert.deepEqual(createStore(saved).save(changed(old)), OK);
+    assert.deepEqual(edit(createStore(saved), changed(old)), OK);
     assert.deepEqual(houses(saved), [changed(old)]);
     const removed = memory({ [OLD]: text });
     assert.deepEqual(createStore(removed).remove(old.id), OK);
@@ -228,7 +234,7 @@ test('what an older app saves later is taken over without losing anything', () =
 
   // Changed here as well: both stay, and the copy follows the older app from then on.
   const both = start();
-  createStore(both).save(changed(first, 'Here'));
+  edit(createStore(both), changed(first, 'Here'));
   for (const name of ['Later', 'Even later']) {
     both.data.set(OLD, toJSON(changed(first, name)));
     for (let n = 0; n < 2; n++) {
@@ -260,13 +266,13 @@ test('what an older app saves later is taken over without losing anything', () =
 
 test('when it is forgotten what was taken over, no house is written over', () => {
   const storage = memory({ [OLD]: released });
-  createStore(storage).save(changed(first));
+  edit(createStore(storage), changed(first));
   storage.data.delete('crea-live.taken');
   createStore(storage).save(a);
   const names = () => houses(storage).map(({ name }) => name);
   assert.deepEqual(names(), [changed(first).name, first.name, a.name]);
   // The same for the second one, which has an id of its own.
-  createStore(storage).save(changed(houses(storage)[1], 'Second'));
+  edit(createStore(storage), changed(houses(storage)[1], 'Second'));
   storage.data.delete('crea-live.taken');
   createStore(storage).save(a);
   assert.deepEqual(names(), [changed(first).name, 'Second', a.name]);
@@ -278,7 +284,7 @@ test('removing and putting back works when not one character more fits', () => {
   const storage = filled(a, b, c);
   storage.setQuota(storage.used());
   const store = createStore(storage);
-  assert.deepEqual(store.save({ ...a, name: `${a.name}!` }), { ok: false, problem: 'full' });
+  assert.deepEqual(edit(store, { ...a, name: `${a.name}!` }), { ok: false, problem: 'full' });
   assert.deepEqual(houses(storage), [a, b, c]);
   assert.deepEqual(store.remove('a'), OK);
   assert.deepEqual(store.restore(), { ok: true, problem: null, id: 'a' });
@@ -297,7 +303,7 @@ test('a save that does not fit takes the room of the removed house, if that is e
   assert.deepEqual(store.save(huge), { ok: false, problem: 'full' });
   assert.deepEqual(store.removed().house, a, 'kept when it does not help');
   const bigger = { ...b, name: 'x'.repeat(100) };
-  assert.deepEqual(store.save(bigger), OK);
+  assert.deepEqual(edit(store, bigger), OK);
   assert.equal(store.removed(), null);
   assert.deepEqual(houses(storage), [bigger]);
 });
@@ -308,7 +314,7 @@ test('the removed house is kept when storage takes nothing, and when houses are 
   // Not even a text of the same length goes in any more.
   const stuck = copy(storage);
   stuck.setItem = () => { throw Object.assign(new Error('full'), { name: 'QuotaExceededError' }); };
-  assert.deepEqual(createStore(stuck).save(changed(b)), { ok: false, problem: 'full' });
+  assert.deepEqual(edit(createStore(stuck), changed(b)), { ok: false, problem: 'full' });
   assert.deepEqual(stuck.data, storage.data);
 
   storage.data.set(OLD, toJSON(plan([[0, 0, 4, 4]])));
@@ -319,12 +325,12 @@ test('the removed house is kept when storage takes nothing, and when houses are 
   assert.deepEqual(store.removed().house, a);
 });
 
-test('a house is not taken out of storage to make room for itself', () => {
+test('a removed house is not taken out of storage to make room for a save of itself', () => {
   const storage = filled(a, b);
   createStore(storage).remove('a');
   storage.setQuota(storage.used());
   storage.removeItem = () => assert.fail('a removal');
-  assert.deepEqual(createStore(storage).save({ ...a, name: 'x'.repeat(100) }), { ok: false, problem: 'full' });
+  assert.deepEqual(createStore(storage).save({ ...a, name: 'x'.repeat(100) }), { ok: false, problem: 'removed' });
   assert.deepEqual(createStore(storage).removed().house, a);
 });
 
@@ -334,8 +340,8 @@ test('an old house that does not fit is shown, and the others can still be chang
   storage.setQuota(storage.used());
   const store = createStore(storage);
   assert.deepEqual(houses(storage), [a, b, first]);
-  assert.deepEqual(store.save({ ...a, name: 'House A' }), OK);
-  assert.deepEqual(store.save(changed(first)), { ok: false, problem: 'full' });
+  assert.deepEqual(edit(store, { ...a, name: 'House A' }), OK);
+  assert.deepEqual(edit(store, changed(first)), { ok: false, problem: 'full' });
   assert.deepEqual(store.save(c), { ok: false, problem: 'full' });
   assert.deepEqual(store.remove(first.id), { ok: false, problem: 'full' });
   assert.deepEqual(store.open(first.id), { house: first, problem: null });
@@ -411,7 +417,7 @@ function situations() {
   out['old removed without a note'] = unnoted;
   const later = toJSON(changed(first, 'Later'));
   const differs = copy(taken);
-  createStore(differs).save(changed(first, 'Here'));
+  edit(createStore(differs), changed(first, 'Here'));
   for (const [name, storage] of Object.entries({ 'old further on': taken, 'old differs': differs, 'old removed, then changed': copy(removed) })) {
     storage.data.set(OLD, later);
     out[name] = storage;
@@ -445,12 +451,20 @@ test('whichever call to the storage fails, no house is lost, doubled or hidden',
     for (const id of somewhere.filter((one) => one !== 'c' && one !== 'd')) {
       operations[`open ${id}`] = [(store) => store.open(id)];
       operations[`remove ${id}`] = [(store) => store.remove(id), id];
-      operations[`save ${id}`] = [(store) => store.save({ ...c, id, name: 'Edited' }), id];
+      operations[`save ${id}`] = [(store) => edit(store, { ...c, id, name: 'Edited' }), id];
+      operations[`rename ${id}`] = [(store) => store.rename(id, 'Edited'), id];
     }
+    // The place it has does not matter for these, so one is enough.
+    const one = { ...c, id: somewhere[0] ?? 'none', name: 'Edited' };
+    operations['set aside'] = [(store) => { store.open(one.id); return store.setAside(one); }, 'new'];
+    operations.news = [(store) => { store.news(one); }];
+    // A house that is set aside gets an id that is made up.
+    const plain = ({ listed, removed }) => ({ removed, listed: listed.map((entry) => (entry.house?.name === 'Edited' && !somewhere.includes(entry.id) ? { ...entry, id: 'new', house: { ...entry.house, id: 'new' } } : entry)) });
+    const look = (storage) => plain(view(storage));
     for (const [name, [run, target]] of Object.entries(operations)) {
       const control = copy(start);
       const usual = run(createStore(control));
-      const goal = view(control);
+      const goal = look(control);
       for (const how of Object.keys(FAILURES)) {
         for (const lasting of [false, true]) {
           for (let at = 1; ; at++) {
@@ -461,7 +475,7 @@ test('whichever call to the storage fails, no house is lost, doubled or hidden',
             if (broken.calls < at) break;
             failures++;
             const label = `${situation}, ${name}, call ${at} ${how}${lasting ? ' from then on' : ''}`;
-            const after = view(storage);
+            const after = look(storage);
             for (const [key, text] of start.data) {
               if (!key.startsWith(keyOf('')) && !['crea-live.open', 'crea-live.taken'].includes(key)) assert.equal(storage.data.get(key), text, label);
             }
@@ -476,7 +490,7 @@ test('whichever call to the storage fails, no house is lost, doubled or hidden',
               assert.deepEqual(rest(after), rest(before), label);
               const old = before.listed.find(({ id }) => id === target);
               const now = after.listed.find(({ id }) => id === target) ?? (after.removed?.id === target ? after.removed : null);
-              if (old && name.startsWith('save')) assert.ok([old.name, 'Edited'].includes(now?.name), label);
+              if (old && /^(save|rename)/.test(name)) assert.ok([old.name, 'Edited'].includes(now?.name), label);
               else if (old) assert.deepEqual([now?.name, now?.house], [old.name, old.house], label);
               if (!lasting && name.startsWith('remove')) assert.deepEqual(after, before, label);
             } else {
@@ -484,12 +498,13 @@ test('whichever call to the storage fails, no house is lost, doubled or hidden',
             }
             // The removed house only goes when another one, such as the old one, takes its place or its room.
             const note = (from) => from.data.get('crea-live.taken');
-            if (before.removed && !(changes && result.ok) && note(storage) === note(start)) assert.ok(storage.data.has(keyOf(before.removed.id)), label);
-            if (before.removed && result?.ok && name.startsWith('save') && how !== 'full') assert.ok(storage.data.has(keyOf(before.removed.id)), label);
+            const kept = !storage.data.get(keyOf(before.removed?.id))?.endsWith(' gone');
+            if (before.removed && !(changes && result.ok) && note(storage) === note(start)) assert.ok(kept, label);
+            if (before.removed && result?.ok && /^(save|set|rename)/.test(name) && how !== 'full') assert.ok(kept, label);
             // Trying again once the storage works ends up where it would have without the failure.
             if (changes && !result.ok) {
               run(createStore(storage));
-              assert.deepEqual(view(storage).listed, goal.listed, `${label}, then again`);
+              assert.deepEqual(look(storage).listed, goal.listed, `${label}, then again`);
             }
           }
         }
@@ -512,6 +527,7 @@ test('a long random use matches a simple model', () => {
     let all = seed % 2 ? [{ id: first.id, house: first, text: released }] : [];
     const oldTexts = new Map([[released, first.id]]);
     let removed = null;
+    const gone = new Set();
     let open = null;
     let old = seed % 2 ? first : null;
     const live = () => all.filter((one) => one !== removed);
@@ -532,7 +548,7 @@ test('a long random use matches a simple model', () => {
         open = next.id;
       } else if (kind === 'edit' && one) {
         const { next } = randomEdit(rng, one.house ?? { ...a, id: one.id });
-        assert.deepEqual(store.save(next), one.house ? OK : { ok: false, problem: 'damaged' });
+        assert.deepEqual(edit(store, next), one.house ? OK : { ok: false, problem: 'damaged' });
         if (one.house) {
           put({ id: one.id, house: next, text: toJSON(next) });
           open = one.id;
@@ -543,6 +559,7 @@ test('a long random use matches a simple model', () => {
       } else if (kind === 'remove' && one) {
         assert.deepEqual(store.remove(one.id), OK);
         all = all.filter((other) => other !== removed);
+        if (removed) gone.add(removed.id);
         removed = one;
       } else if (kind === 'restore') {
         assert.deepEqual(store.restore(), removed ? { ok: true, problem: null, id: removed.id } : { ok: false, problem: 'missing', id: null });
@@ -562,7 +579,7 @@ test('a long random use matches a simple model', () => {
         const taken = { house: next, text: toJSON(next) };
         oldTexts.set(taken.text, next.id);
         if (same) put({ ...taken, id: same.id, house: { ...next, id: same.id } });
-        else if (!all.some(({ id }) => id === next.id)) put({ ...taken, id: next.id });
+        else if (!all.some(({ id }) => id === next.id) && !gone.has(next.id)) put({ ...taken, id: next.id });
         else {
           const { id } = store.list().houses.find((entry) => !all.some((other) => other.id === entry.id));
           put({ ...taken, id, house: { ...next, id } });

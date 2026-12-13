@@ -32,7 +32,7 @@ const home = (id, name, ...rooms) => rooms.reduce((h, type) => addRoom(h, type).
 
 /**
  * The real store with three houses, A, B and C, and C open. `fail` makes a store function give a problem
- * without doing anything, or throw when the problem is 'throw'.
+ * without doing anything, or throw when the problem is 'throw'. Setting aside fails along with saving.
  */
 function rig({ storage = memory(), houses = [home('a', 'A', 'bedroom'), home('b', 'B', 'kitchen', 'living'), home('c', 'C', 'gameroom')] } = {}) {
   const real = createStore(storage);
@@ -41,9 +41,10 @@ function rig({ storage = memory(), houses = [home('a', 'A', 'bedroom'), home('b'
   const calls = [];
   const store = Object.fromEntries(Object.entries(real).map(([name, fn]) => [name, (...args) => {
     calls.push(name);
-    if (fail[name] === 'throw') throw new Error('no');
-    if (!fail[name]) return fn(...args);
-    return name === 'list' ? { houses: [], problem: fail[name] } : { ok: false, house: null, problem: fail[name] };
+    const problem = fail[name === 'setAside' ? 'save' : name];
+    if (problem === 'throw') throw new Error('no');
+    if (!problem) return fn(...args);
+    return name === 'list' ? { houses: [], problem } : { ok: false, house: null, problem };
   }]));
   const start = () => {
     const r = { storage, store, real, fail, calls, said: [], told: [], errors: [], moves: [], drawn: null, selected: null, mode: null };
@@ -96,7 +97,7 @@ test('another house opens with one step, and the one before it is saved first', 
   delete r.fail.save;
   r.calls.length = 0;
   assert.equal(r.session.openHouse('a'), true);
-  assert.deepEqual(r.calls.filter((c) => c !== 'list'), ['save', 'open']);
+  assert.deepEqual(r.calls.filter((c) => !['list', 'news'].includes(c)), ['save', 'open']);
   assert.equal(r.session.house.id, 'a');
   assert.equal(r.drawn, r.session.house);
   assert.equal(r.session.state.saveOk, true);
@@ -195,12 +196,13 @@ for (const problem of [...PROBLEMS, 'throw']) {
       ['open', (s) => s.openHouse('a'), WORDS.open],
       ['remove', (s) => s.removeHouse('a'), WORDS.notRemoved],
       ['remove', (s) => s.removeHouse('c'), WORDS.notRemoved],
-      ['save', (s) => s.renameHouse('a', 'X'), WORDS.rename],
-      ['restore', (s) => s.bringBack(), WORDS.restore],
+      ['rename', (s) => s.renameHouse('a', 'X'), WORDS.rename],
+      ['restore', (s) => s.bringBack('b'), WORDS.restore],
     ];
     for (const [op, act, words] of acts) {
       const r = rig();
       r.session.addRoom('bedroom');
+      r.session.removeHouse('b');
       const { house } = r.session;
       const stored = JSON.stringify([...r.storage.data]);
       r.fail[op] = problem;
@@ -379,7 +381,7 @@ test('removing another house leaves the open one alone, and it can be brought ba
   assert.equal(r.session.state.canUndo, true);
   assert.deepEqual(r.names(), ['A', 'C']);
   assert.equal(r.session.houses().removed.name, 'B');
-  assert.equal(r.session.bringBack(), true);
+  assert.equal(r.session.bringBack('b'), true);
   assert.equal(r.said.at(-1), WORDS.isBack);
   assert.deepEqual(r.names(), ['A', 'B', 'C']);
   assert.equal(r.session.houses().removed, null);
@@ -396,7 +398,7 @@ test('removing the open house opens the next one that can be opened, or else a n
   assert.equal(r.session.house.id, 'c', 'the one after it');
   r.session.flush();
   assert.deepEqual(r.stored(), ['A', 'C'], 'it does not come back by itself');
-  r.session.bringBack();
+  r.session.bringBack('b');
   assert.equal(r.real.list().houses[1].house.rooms.length, 3, 'it comes back with the last changes');
   r.session.removeHouse('b');
   r.storage.data.set('crea-live.house.a', '1 0000 {oops');
@@ -407,15 +409,16 @@ test('removing the open house opens the next one that can be opened, or else a n
   const last = rig({ houses: [home('a', 'A', 'bedroom')] });
   last.session.removeHouse('a');
   assert.deepEqual([last.session.house.name, last.session.state.empty, last.stored().length], ['My house', true, 0]);
-  last.session.bringBack();
+  last.session.bringBack('a');
   last.session.openHouse('a');
   assert.equal(last.session.house.rooms.length, 1);
 });
 
 test('a house that cannot be read is listed with the reason, cannot be opened, and stays stored', () => {
-  for (const [problem, text] of [['damaged', '2 0000 {oops'], ['newer-save', '2 0000 {"version":999,"name":"Later"}']]) {
+  for (const [problem, text] of [['damaged', '{oops'], ['newer-save', '{"version":999,"name":"Later"}']]) {
     const r = rig();
-    r.storage.data.set('crea-live.house.b', text);
+    const [front] = /^\d+ 0000 /.exec(r.storage.data.get('crea-live.house.b'));
+    r.storage.data.set('crea-live.house.b', front + text);
     const entry = r.session.houses().houses[1];
     assert.deepEqual([entry.house, entry.problem], [null, problem]);
     assert.equal(r.session.openHouse('b'), false);
@@ -424,7 +427,7 @@ test('a house that cannot be read is listed with the reason, cannot be opened, a
     assert.equal(r.session.house.id, 'c');
     r.session.addRoom('bedroom');
     r.session.openHouse('a');
-    assert.equal(r.storage.data.get('crea-live.house.b'), text);
+    assert.equal(r.storage.data.get('crea-live.house.b'), front + text);
   }
 });
 

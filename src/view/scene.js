@@ -12,9 +12,9 @@ import {
 } from '../../vendor/three/three.module.js';
 import { itemKind, paint } from '../model/catalog.js';
 import { itemRect } from '../model/house.js';
-import { walls } from '../model/layout.js';
+import { doors, walls } from '../model/layout.js';
 import { clampCamera, COS, createBuildCamera, EYE, frame, pan, SIN, toCanvas, toGround, walkFov, zoom } from './camera.js';
-import { finite, ViewError } from './errors.js';
+import { fieldsOf, finite, idOrNone, named, reading, ViewError } from './errors.js';
 import { itemGeometry, paintedMaterial } from './items.js';
 import { DUSK, lightAt, lightsByRoom, SELF_LIT } from './night.js';
 import { BUILD_WALL_H, roomGeometry, roomMaterial, solidsOf } from './rooms.js';
@@ -355,15 +355,15 @@ export function createHouseScene() {
   // Same margins and largest scale as the house.
   function frameRoom(roomId) {
     const room = find(rooms(), roomId);
-    if (!room) throw new ViewError('BAD_INPUT', `No room "${String(roomId)}" to frame`);
+    if (!room) throw new ViewError('BAD_INPUT', `There is no room ${named(roomId)} to frame`);
     frame(cam, [room]);
     untouched = true;
     framedRoom = roomId;
   }
 
   function setHouse(next) {
-    if (!next || !Array.isArray(next.rooms) || !Array.isArray(next.items)) throw new ViewError('BAD_INPUT', 'setHouse needs a house');
     if (next === house) return false;
+    reading('The house', () => doors(next)); // the model checks a house before it looks for doorways
     const first = !rooms().length && next.rooms.length > 0;
     house = next;
     syncRooms();
@@ -373,7 +373,7 @@ export function createHouseScene() {
   }
 
   function setMode(next) {
-    if (next !== 'build' && next !== 'walk') throw new ViewError('BAD_INPUT', `Unknown mode "${String(next)}"`);
+    if (next !== 'build' && next !== 'walk') throw new ViewError('BAD_INPUT', `There is no mode ${named(next)}`);
     if (next === mode) return false;
     mode = next;
     syncRooms();
@@ -382,7 +382,7 @@ export function createHouseScene() {
   }
 
   function setTime(next) {
-    if (next !== 'day' && next !== 'night') throw new ViewError('BAD_INPUT', `Unknown time "${String(next)}"`);
+    if (next !== 'day' && next !== 'night') throw new ViewError('BAD_INPUT', `There is no time ${named(next)}`);
     if (next === time) return false;
     time = next;
     if (mode !== 'walk') return false;
@@ -394,14 +394,16 @@ export function createHouseScene() {
   // Returns whether the picture changed, so nothing is drawn while all pets rest. Ids that are not
   // in the house are skipped; pets that are not in the list stay at their item's spot.
   function setPets(list) {
-    if (list != null && !Array.isArray(list)) throw new ViewError('BAD_INPUT', 'setPets needs a list or null');
-    const next = list == null ? null : new Map(list.map((pet) => {
-      const { itemId, x, z, yaw, moving } = target(pet ?? 0, 'setPets');
-      if (typeof itemId !== 'string' || typeof moving !== 'boolean') throw new ViewError('BAD_INPUT', 'a pet needs an itemId and moving as true or false');
-      const was = pets?.get(itemId);
-      const walked = was ? (was.walked + Math.hypot(x - was.x, z - was.z)) % ((Math.PI * 2) / STEPS) : 0;
-      return [itemId, { x: finite(x, 'x'), z: finite(z, 'z'), yaw: finite(yaw, 'yaw'), moving, walked }];
-    }));
+    const next = list == null ? null : reading('The list of pets', () => {
+      if (!Array.isArray(list)) throw new ViewError('BAD_INPUT', 'setPets needs a list or null');
+      return new Map(list.map((pet) => {
+        const { itemId, x, z, yaw, moving } = fieldsOf(pet, 'a pet');
+        if (idOrNone(itemId, 'itemId') == null || typeof moving !== 'boolean') throw new ViewError('BAD_INPUT', 'a pet needs an itemId and moving as true or false');
+        const at = { x: finite(x, 'x'), z: finite(z, 'z'), yaw: finite(yaw, 'yaw'), moving };
+        const was = pets?.get(itemId);
+        return [itemId, { ...at, walked: was ? (was.walked + Math.hypot(x - was.x, z - was.z)) % ((Math.PI * 2) / STEPS) : 0 }];
+      }));
+    });
     const same = next?.size === pets?.size
       && [...(next ?? [])].every(([id, a]) => { const b = pets.get(id); return b && a.x === b.x && a.z === b.z && a.yaw === b.yaw && a.moving === b.moving; });
     pets = next;
@@ -410,13 +412,11 @@ export function createHouseScene() {
     return true;
   }
 
-  const target = (t, what) => {
-    if (typeof t !== 'object') throw new ViewError('BAD_INPUT', `${what} needs an object or null`);
-    return t;
-  };
-
   function setSelection(next) {
-    selection = next == null ? null : { roomId: target(next, 'setSelection').roomId, itemId: next.itemId };
+    selection = next == null ? null : reading('The selection', () => {
+      const { roomId, itemId } = fieldsOf(next, 'setSelection');
+      return { roomId: idOrNone(roomId, 'roomId'), itemId: idOrNone(itemId, 'itemId') };
+    });
     place();
   }
 
@@ -425,19 +425,24 @@ export function createHouseScene() {
       if (!dragged) return false;
       dragged = null;
     } else {
-      const { roomId, itemId, x, z, ok } = target(next, 'preview');
-      if ((roomId == null) === (itemId == null)) throw new ViewError('BAD_INPUT', 'preview needs a roomId or an itemId');
-      if (typeof ok !== 'boolean') throw new ViewError('BAD_INPUT', 'preview needs ok to be true or false');
-      dragged = { roomId, itemId, x: finite(x, 'x'), z: finite(z, 'z'), ok };
+      dragged = reading('The preview', () => {
+        const { roomId, itemId, x, z, ok } = fieldsOf(next, 'preview');
+        if ((roomId == null) === (itemId == null)) throw new ViewError('BAD_INPUT', 'preview needs a roomId or an itemId');
+        if (typeof ok !== 'boolean') throw new ViewError('BAD_INPUT', 'preview needs ok to be true or false');
+        return { roomId: idOrNone(roomId, 'roomId'), itemId: idOrNone(itemId, 'itemId'), x: finite(x, 'x'), z: finite(z, 'z'), ok };
+      });
     }
     place();
     return true;
   }
 
-  function setWalker({ x, z, yaw, pitch }) {
-    walkCamera.position.set(finite(x, 'x'), EYE, finite(z, 'z'));
-    const up = pitch == null ? 0 : finite(pitch, 'pitch');
-    walkCamera.rotation.set(Math.min(Math.max(up, -1.5), 1.5), finite(yaw, 'yaw'), 0);
+  function setWalker(walker) {
+    const at = reading('The walker', () => {
+      const { x, z, yaw, pitch } = fieldsOf(walker, 'setWalker');
+      return { x: finite(x, 'x'), z: finite(z, 'z'), yaw: finite(yaw, 'yaw'), pitch: pitch == null ? 0 : finite(pitch, 'pitch') };
+    });
+    walkCamera.position.set(at.x, EYE, at.z);
+    walkCamera.rotation.set(Math.min(Math.max(at.pitch, -1.5), 1.5), at.yaw, 0);
   }
 
   // A thing of height h standing on z0..z1 covers the ground from z0 - h * LEAN to z1 on the screen.
@@ -510,8 +515,10 @@ export function createHouseScene() {
     },
     zoomBy(factor, px, py) {
       if (!(finite(factor, 'factor') > 0)) throw new ViewError('BAD_INPUT', 'factor must be above 0');
+      finite(px, 'x');
+      finite(py, 'y');
       untouched = false;
-      zoom(cam, rooms(), factor, finite(px, 'x'), finite(py, 'y'));
+      zoom(cam, rooms(), factor, px, py);
     },
   };
 }

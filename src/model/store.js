@@ -1,21 +1,28 @@
 // Keeps houses in browser storage, each under its own key.
 //
-//   crea-live.house.<id>   "<made> <removed> <save>": its place in the list; 0000, or a higher number for
-//                          a house removed later; and the text from toJSON
+//   crea-live.house.<id>   "<made> <removed> <save>": when it was made, which is its place in the list; 0000,
+//                          or a higher number for a house removed later; and the text from toJSON, or
+//                          "gone" for a removed house that cannot come back
 //   crea-live.open         the id of the house that was open last
 //   crea-live.house        the one house of the first releases; only read here
 //   crea-live.taken        fingerprints of the texts already taken over from that key
 //
 // Houses are found by looking through the keys, so there is no index that can get out of step.
 // Removing a house only changes its <removed> number, which takes no extra space.
+//
+// Several tabs can have the same house open. A store only writes over the version of a house that it read or
+// wrote last itself; a tab whose house cannot go there keeps it with setAside.
 import { checkText, fail, guard, ModelError } from './errors.js';
 import { asHouse, MAX_ID, MAX_NAME } from './core.js';
+import { copyHouse, renameHouse } from './house.js';
 import { fromJSON, toJSON } from './save.js';
 
 const HOUSE = 'crea-live.house.';
 const OPEN = 'crea-live.open';
 const OLD = 'crea-live.house';
 const TAKEN = 'crea-live.taken';
+const GONE = 'gone';
+const MAX_GONE = 50; // a tab that still shows a house from before these takes it for lost and stores it again
 
 const keyOf = (id) => HOUSE + id;
 const checkId = (id) => checkText(id, 'The house id', MAX_ID);
@@ -23,7 +30,8 @@ const checkId = (id) => checkText(id, 'The house id', MAX_ID);
 /**
  * A store over a localStorage-like object with getItem, setItem, removeItem, key and length.
  * Problems are reported as 'damaged' (the save cannot be read), 'newer-save' (written by a newer app),
- * 'full' (no room left), 'unavailable' (storage does not work) or 'missing'; null means no problem.
+ * 'full' (no room left), 'unavailable' (storage does not work), 'missing', 'removed', or 'changed' (another
+ * tab has stored a version that this store has not read); null means no problem.
  */
 export function createStore(storage) {
   guard('bad-argument', 'The storage', () => {
@@ -33,6 +41,10 @@ export function createStore(storage) {
       fail('bad-argument', 'The storage must have getItem, setItem, removeItem, key and length');
     }
   });
+
+  // The version of a house that this store read for the player or wrote last: { id, made, save, content }.
+  let seen = null;
+  let tried = null; // { id, save }: what it was about to write last; it can be there in spite of an error
 
   // ---- Reading ----
 
@@ -81,16 +93,36 @@ export function createStore(storage) {
     return { entry: { id, made: nextPlace(entries), removed: 0, save }, stored: false, marks };
   }
 
-  /** The houses that are there, with one under the old key even when it cannot be taken over. */
-  function present() {
+  /** Every entry, with the house under the old key even when it cannot be taken over. */
+  function everything() {
     takeOver(write); // looking at the houses is no reason to give up the removed one
     const old = pending();
-    let entries = stored();
-    if (old && !old.stored) entries = [...entries.filter(({ id }) => id !== old.entry.id), old.entry].sort(byAge);
-    return entries.filter((entry) => !entry.removed);
+    const entries = stored();
+    return old && !old.stored ? [...entries.filter(({ id }) => id !== old.entry.id), old.entry].sort(byAge) : entries;
+  }
+
+  const present = () => everything().filter((entry) => !entry.removed);
+
+  function see({ id, made, save }, house) {
+    seen = { id, made, save, content: contentOf(house) };
+    tried = null;
+  }
+
+  /** Whether an entry is the version of the house that this store read or wrote last. */
+  const isSeen = ({ id, save }) => [seen, tried].some((one) => one?.id === id && one.save === save);
+
+  /** What keeps a house from being written over an entry, or null. */
+  function obstacle(entry, house) {
+    if (entry.removed) return 'removed';
+    if (isSeen(entry)) return null;
+    const { house: other, problem } = read(entry.save, entry.id);
+    return problem ?? (contentOf(other) === contentOf(house) ? null : 'changed');
   }
 
   // ---- Writing ----
+
+  /** Leaves only a note of a removed house, so that a tab that still shows it can tell. */
+  const bury = (entry) => write(keyOf(entry.id), wrap({ ...entry, save: GONE }));
 
   /** Some storage ignores writes without an error, so the text is read back. */
   function write(key, text) {
@@ -104,12 +136,12 @@ export function createStore(storage) {
       write(key, text);
     } catch (err) {
       if (!isFull(err)) throw err;
-      const spare = stored().filter((entry) => entry.removed && entry.id !== keep && keyOf(entry.id) !== key);
+      const spare = stored().filter((entry) => canReturn(entry) && entry.id !== keep && keyOf(entry.id) !== key);
       if (!spare.length) throw err;
       const back = () => spare.forEach((entry) => storage.setItem(keyOf(entry.id), entry.text));
       back(); // throws when storage takes nothing at all, and then nothing is given up
       try {
-        for (const entry of spare) storage.removeItem(keyOf(entry.id));
+        spare.forEach(bury);
         write(key, text);
       } catch (again) {
         quietly(back);
@@ -153,7 +185,7 @@ export function createStore(storage) {
     });
   }
 
-  const lastRemoved = () => stored().filter((entry) => entry.removed).sort((a, b) => a.removed - b.removed).at(-1);
+  const lastRemoved = () => stored().filter(canReturn).sort(byRemoval).at(-1);
 
   return Object.freeze({
     /**
@@ -164,10 +196,31 @@ export function createStore(storage) {
       return attempt({ house: null }, () => {
         const entries = present();
         const open = storage.getItem(OPEN);
-        const chosen = entries.find((entry) => entry.id === open);
-        if (chosen) return read(chosen.save, chosen.id);
-        const all = entries.reverse().map((entry) => read(entry.save, entry.id));
-        return all.find(({ house }) => house) ?? all[0] ?? { house: null, problem: null };
+        const last = entries.find((entry) => entry.id === open);
+        const all = (last ? [last] : entries.reverse()).map((entry) => ({ entry, result: read(entry.save, entry.id) }));
+        const { entry, result } = all.find((one) => one.result.house) ?? all[0] ?? { result: { house: null, problem: null } };
+        if (result.house) see(entry, result.house);
+        return result;
+      });
+    },
+
+    /**
+     * Looks whether the store has another version of a house than the one this store read or wrote last. Null
+     * when it has not, and for a house it never had. Otherwise `{ house, problem, mine }`: the other version as
+     * `load` gives it, or why there is none; `mine` tells that the given house could be in no other place.
+     */
+    news(house) {
+      const checked = asHouse(house);
+      return attempt({ house: null, mine: false }, () => {
+        const { id } = checked;
+        const entry = everything().find((other) => other.id === id);
+        if (!entry ? seen?.id !== id : !entry.removed && isSeen(entry)) return null;
+        const found = entry && !entry.removed ? read(entry.save, id) : { house: null, problem: entry ? 'removed' : 'missing' };
+        // Another `made` means that the entry was away in between: what is there now did not follow from this one.
+        const lost = !entry || found.problem === 'damaged' || seen?.id !== id || entry.made !== seen.made;
+        const content = contentOf(checked);
+        const mine = (lost || content !== seen.content) && !(entry && canReturn(entry) && holds(entry, content));
+        return { ...found, mine };
       });
     },
 
@@ -189,12 +242,19 @@ export function createStore(storage) {
         const entry = present().find((other) => other.id === id);
         if (!entry) return { house: null, problem: 'missing' };
         const result = read(entry.save, id);
-        if (result.house) remember(id);
+        if (result.house) {
+          see(entry, result.house);
+          remember(id);
+        }
         return result;
       });
     },
 
-    /** `{ ok, problem }`. A save under the same id that cannot be read is not written over. */
+    /**
+     * `{ ok, problem }`. Only writes over the version this store read or wrote last, or over the same house;
+     * 'changed', 'removed', 'damaged' and 'newer-save' tell that something else is there, and 'missing' that
+     * the house disappeared without being removed.
+     */
     save(house) {
       const checked = asHouse(house);
       const { id } = checked;
@@ -204,10 +264,61 @@ export function createStore(storage) {
         const old = entryAt(id);
         // A new house waits as well, because the one that could not be taken over comes before it in the list.
         if (late && (late.id === id || !old)) return { ok: false, problem: late.problem };
-        const { problem } = old ? read(old.save, id) : { problem: null };
+        const problem = old ? obstacle(old, checked) : seen?.id === id ? 'missing' : null;
         if (problem) return { ok: false, problem };
-        put(keyOf(id), wrap({ made: old ? old.made : nextPlace(stored()), removed: 0, save }), late?.id);
+        const made = old ? old.made : nextPlace(stored());
+        tried = { id, save };
+        put(keyOf(id), wrap({ made, removed: 0, save }), late?.id);
+        see({ id, made, save }, checked);
         remember(id);
+        return { ok: true, problem: null };
+      });
+    },
+
+    /**
+     * `{ ok, problem, id }`. Keeps a house that `save` refused: under a new id and with the same name when its
+     * own place is taken. When the same house is in the list already, that one is used. `id` tells which.
+     * 'removed' tells that it is the house that was removed from its place; `restore` brings that one back.
+     */
+    setAside(house) {
+      const checked = asHouse(house);
+      return attempt({ ok: false, id: null }, () => {
+        const late = takeOver(put);
+        if (late) return { ok: false, problem: late.problem, id: null };
+        const entries = stored();
+        const content = contentOf(checked);
+        const own = entries.find((entry) => entry.id === checked.id);
+        if (own && canReturn(own) && holds(own, content)) return { ok: false, problem: 'removed', id: null };
+        let entry = entries.find((other) => !other.removed && holds(other, content));
+        if (!entry) {
+          const copy = own ? copyHouse(checked) : checked;
+          entry = { id: copy.id, made: nextPlace(entries), removed: 0, save: toJSON(copy) };
+          const key = keyOf(copy.id);
+          try {
+            put(key, wrap(entry));
+          } catch (err) {
+            quietly(() => storage.removeItem(key)); // it can be there in spite of the error
+            throw err;
+          }
+        }
+        see(entry, checked);
+        remember(entry.id);
+        return { ok: true, problem: null, id: entry.id };
+      });
+    },
+
+    /** `{ ok, problem }`. Gives a house another name without making it the one `load` gives. */
+    rename(id, name) {
+      checkId(id);
+      checkText(name, 'The house name', MAX_NAME);
+      return attempt({ ok: false }, () => {
+        const late = takeOver(put, id);
+        if (late?.id === id) return { ok: false, problem: late.problem };
+        const entry = entryAt(id);
+        if (!entry || entry.removed) return { ok: false, problem: 'missing' };
+        const { house, problem } = read(entry.save, id);
+        if (problem) return { ok: false, problem };
+        put(keyOf(id), wrap({ ...entry, save: toJSON(renameHouse(house, name)) }), late?.id);
         return { ok: true, problem: null };
       });
     },
@@ -223,8 +334,10 @@ export function createStore(storage) {
         if (!entry) return { ok: false, problem: 'missing' };
         setRemoved(entry, 1 + Math.max(...entries.map((other) => other.removed)), late?.id);
         // One that stays, here or because storage fails, is dropped with the next removal.
-        const before = late ? [] : entries.filter((other) => other.removed);
-        for (const other of before) quietly(() => storage.removeItem(keyOf(other.id)));
+        const before = late ? [] : entries.filter(canReturn);
+        for (const other of before) quietly(() => bury(other));
+        const notes = entries.filter((other) => other.removed && !canReturn(other)).sort(byRemoval);
+        for (const other of notes.slice(0, -MAX_GONE)) quietly(() => storage.removeItem(keyOf(other.id)));
         return { ok: true, problem: null };
       });
     },
@@ -277,14 +390,28 @@ const problemOf = (err) => (isFull(err) ? 'full' : 'unavailable');
 // ---- Entries ----
 
 const byAge = (a, b) => a.made - b.made || (a.id < b.id ? -1 : 1);
-const nextPlace = (entries) => 1 + Math.max(0, ...entries.map((entry) => entry.made));
+const byRemoval = (a, b) => a.removed - b.removed;
+/** After all others. With the time and chance in it, a house stored again after it disappeared gets another one. */
+const nextPlace = (entries) => Math.max(Date.now() * 1000, ...entries.map((entry) => entry.made + 1)) + Math.floor(Math.random() * 1000);
+
+const canReturn = (entry) => entry.removed > 0 && entry.save !== GONE;
+
+// The same for a room or an item however its fields came to be in order.
+const fields = (part) => Object.entries(part).sort(([a], [b]) => (a < b ? -1 : 1));
+/** What makes two houses the same for a player: everything but the id and the number for the next part. */
+const contentOf = ({ name, rooms, items }) => JSON.stringify([name, rooms.map(fields), items.map(fields)]);
+
+function holds(entry, content) {
+  const { house } = read(entry.save);
+  return house !== null && contentOf(house) === content;
+}
 
 // <removed> always has four digits, so that removing a house does not make its text longer.
 const wrap = ({ made, removed, save }) => `${made} ${String(removed).padStart(4, '0')} ${save}`;
 
 /** Text without the two numbers in front is taken as a save, so that it is still found. */
 function unwrap(id, text) {
-  const [front, made, removed] = /^(\d{1,15}) (\d{4,15}) /.exec(text) ?? ['', 0, 0];
+  const [front, made, removed] = /^(\d{1,16}) (\d{4,15}) /.exec(text) ?? ['', 0, 0];
   return { id, text, made: Number(made), removed: Number(removed), save: text.slice(front.length) };
 }
 

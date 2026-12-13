@@ -23,7 +23,7 @@ Rooms never overlap. Walls and doorways are derived, never stored.
 
 Version 1 had no patterns; its rooms become `'plain'`. A save made by any released version keeps opening.
 
-Houses are treated as immutable: every edit returns a new house, which makes undo a list of houses.
+Houses are treated as immutable: an edit returns a new house, or the same one when nothing changes, which makes undo a list of houses.
 
 ## Model API
 
@@ -72,20 +72,34 @@ The clear zone is the door's width and one cell deep on each side. Items are not
 
 `save.js`: `toJSON(house)` -> string; `fromJSON(text)` -> house, migrating old versions; throws `ModelError` on damaged data
 
-`store.js`: `createStore(storage)` over a localStorage-like object with `getItem`, `setItem`, `removeItem`, `key` and `length`. Each house has its own key, so saving one never touches another.
-- `load()` -> `{ house, problem }`: the house that was open last, or the newest readable one when that is gone; both null when there are no houses
-- `list()` -> `{ houses: [{ id, name, house, problem }], problem }`: in the order they were made; `house` is null for one that cannot be read, and `name` too when it cannot be made out, which stays stored as it is
+`store.js`: `createStore(storage)` over a localStorage-like object with `getItem`, `setItem`, `removeItem`, `key` and `length`. Each house has its own key, so saving one leaves the others as they are, except that the last removed house can be given up for space.
+- `load()` -> `{ house, problem }`: the house that was open last, or the newest readable one when that is gone or cannot be read; both null when there are no houses
+- `list()` -> `{ houses: [{ id, name, house, problem }], problem }`: in the order they were made; `house` is null for one that cannot be read, which stays stored as it is, and `name` too when it cannot be made out
 - `open(id)` -> `{ house, problem }`: reads a house and, when it can be read, makes it the one `load()` gives next time
-- `save(house)` -> `{ ok, problem }`: stores it under its own id and makes it the one that is open. Gives up the last removed house when it needs the space. Refuses with `'damaged'` or `'newer-save'` when what is stored under that id cannot be read
+- `save(house)` -> `{ ok, problem }`: stores it under its own id and makes it the one that is open. Gives up the last removed house when it needs the space. It writes over the version that this store read with `load` or `open` or wrote last itself, and over the same house, and refuses otherwise
+- `news(house)` -> null when the store has no other version of this house than that one, else `{ house, problem, mine }`: the version that is there, or why there is none, and whether the given house could be in no other place
+- `setAside(house)` -> `{ ok, problem, id }`: keeps a house that `save` refused, under a new id when its own place is taken. The same house in the list is used instead of a second copy; the same means the same name, rooms and furniture
+- `rename(id, name)` -> `{ ok, problem }`: another name for a house, without opening it
 - `remove(id)` -> `{ ok, problem }`: takes a house away but keeps the last one removed; `removed()` -> `{ id, name, house } | null`, with `name` and `house` as in `list()`; `restore()` -> `{ ok, problem, id }` puts it back
 
-`problem` is null, `'damaged'`, `'newer-save'`, `'full'`, `'unavailable'` or `'missing'`. The single house of the first releases is taken over, and again when an older app saves something new there; its old key is only read.
+`problem` is null, `'damaged'`, `'newer-save'`, `'full'`, `'unavailable'`, `'missing'`, `'removed'` or `'changed'` (another tab has stored a version this store has not read). The single house of the first releases is taken over, and again when an older app saves something new there; its old key is only read.
+
+Of a removed house that cannot come back, a short note stays under its key, so that a tab still showing it can tell that it was removed. The last 50 notes are kept.
+
+Several tabs can be open. A tab looks for news of the house it has open when it is shown again and when another tab saves, after a walk if one is going on:
+- Another tab went on with the house: this tab takes that version over, with a new undo history and nothing selected.
+- Both have changes: the one stored first keeps its place, and the other becomes a house of its own with the same name. From then on the tabs have different houses, so one clash adds one house at most.
+- The house was removed in another tab: it stays on the screen with a message, and ⚠️ brings it back. Changes made here go to a house of their own.
+- A newer app saved it: that save stays as it is, the player is told once and again on ⚠️, and changes made here go to a house of their own.
+- The stored house disappeared or is damaged: the one on the screen is stored again. A house removed more than 50 removals ago counts as disappeared.
+
+A tab that is left stores what could be in no other place, also during a walk, and otherwise leaves the store as it is. When there is no space or storage does not work, nothing is written over and the player is told.
 
 ## View API
 
-`src/view/view.js`: `createView(canvas)` ->
+`src/view/view.js`: `createView(canvas)` -> the functions below. A value they cannot use throws a `ViewError` with code `BAD_INPUT` and leaves the view as it was. Only null and undefined count as not given, for what is marked `?` or `| null`. An id that is not in the house is an error only for `frameRoom`.
 - `setHouse(house)`; `setSelection({ roomId?, itemId? } | null)`
-- `setMode('build' | 'walk')`; `setWalker({ x, z, yaw, pitch })`
+- `setMode('build' | 'walk')`; `setWalker({ x, z, yaw, pitch? })`
 - `preview({ roomId | itemId, x, z, ok } | null)`: world position of something being dragged
 - `pick(clientX, clientY)` -> `{ itemId?, roomId?, x, z }` in world cells (build mode); an item comes with its `roomId` and `stack`: the ids of all items at that point in an order that does not depend on the selection. It holds what is directly under the finger, or what is near when nothing is, and always `itemId` and the item a tap takes with nothing selected. Without an item there is no `stack`
 - `panBy(dx, dy)`, `zoomBy(factor, clientX, clientY)`, `frameHouse()`; `toScreen(x, z)` -> `{ x, y }`
@@ -93,7 +107,7 @@ The clear zone is the door's width and one cell deep on each side. Items are not
 - `buildScale()` -> CSS pixels per cell in build mode
 - `setTime('day' | 'night')`: at night `glow` items light up their surroundings; only walk mode changes
 - `setPets([{ itemId, x, z, yaw, moving }] | null)`: where pets are in walk mode; null puts them at their item's spot
-- `setBusy(boolean)`: while true a picture is drawn every frame, so slow drawing is noticed during a drag too. While pictures follow each other frame after frame (a drag, a walk, moving pets), steady frames of 41 to 500 ms lower the pixel ratio within three seconds
+- `setBusy(boolean)`: while true a picture is drawn every frame, so slow drawing is noticed during a drag too. While pictures follow each other frame after frame (a drag, a walk, moving pets), steady frames of 41 to 500 ms lower the pixel ratio within 2.5 seconds, or within 4 when there were quick frames just before
 - `resize()`, `render()`
 
 Build mode looks down on the house without a ceiling. Walk mode is first person at eye height 1.5 with a ceiling.

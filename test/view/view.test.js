@@ -165,11 +165,11 @@ test('while busy every frame is drawn, and none once it ends', (t) => {
   assert.equal(queue.length, 0);
 });
 
-test('while busy, steady slow frames make the picture coarser within two seconds, one step at a time', (t) => {
-  for (const took of [41, 45, 60, 90, 150, 250, 400, 500]) {
+test('while busy, steady frames of 41 to 500 ms make the picture coarser within 2.5 seconds, one step at a time', (t) => {
+  for (let took = 41; took <= 500; took++) {
     const { view, log, frames, wait } = play(t);
     view.setBusy(true);
-    assert.ok(wait(took) <= 2000 + took, `${took} ms`); // the first frame only starts the clock
+    assert.ok(wait(took) <= 2500, `${took} ms`); // the first frame only starts the clock
     assert.deepEqual(log.ratios, [2, 1.5]);
     assert.ok(wait(took) <= 2000, `${took} ms, second step`);
     assert.deepEqual(log.ratios, [2, 1.5, 1]);
@@ -186,14 +186,19 @@ test('while busy, frames of a second and more count too, after four of them', (t
   }
 });
 
-test('while busy, frames that turn slow are noticed within three seconds', (t) => {
-  for (const took of [50, 100, 300]) for (const quick of [100, 500, 900, 990, 5000]) {
+test('while busy, frames of 41 to 500 ms that come after quick ones are noticed within four seconds', (t) => {
+  let longest = 0;
+  // Among all lengths and numbers of quick frames, four very short ones make the wait longest.
+  for (const took of [...Array.from({ length: 66 }, (_, i) => 41 + i * 7), 487, 493]) for (const quick of [4, 8, 16, 33]) for (const ms of [1, 4 * quick, 500, 990, 1500]) {
     const { view, log, frames, wait } = play(t);
     view.setBusy(true);
-    frames(steady(16, quick));
+    frames(steady(quick, ms));
     assert.deepEqual(log.ratios, [2]);
-    assert.ok(wait(took) <= 3000, `${took} ms after ${quick} ms`);
+    const waited = wait(took);
+    assert.ok(waited <= 4000, `${took} ms after ${ms} ms of ${quick}`);
+    longest = Math.max(longest, waited);
   }
+  assert.equal(longest, 8 * 493, 'the slowest case is among these');
 });
 
 test('while busy, quick frames, 30 a second and hiccups leave the picture alone', (t) => {
@@ -302,14 +307,18 @@ test('while walking, frames of a second and more count too', (t) => {
   }
 });
 
-test('walking frames that turn slow are noticed within three seconds', (t) => {
-  for (const took of [50, 100, 300]) for (const quick of [100, 500, 900, 990, 5000]) {
+test('walking frames that turn slow are noticed within four seconds', (t) => {
+  let longest = 0;
+  for (const took of [41, 50, 100, 300, 487, 493, 500]) for (const fast of [4, 16, 33]) for (const quick of [...Array.from({ length: 8 }, (_, i) => (i + 1) * fast), 500, 900, 990, 5000]) {
     const { log, frames, wait, hold } = walking(t);
     hold();
-    frames(steady(16, quick));
+    frames(steady(fast, quick));
     assert.deepEqual(log.ratios, [2]);
-    assert.ok(wait(took) <= 3000, `${took} ms after ${quick} ms`);
+    const waited = wait(took);
+    assert.ok(waited <= 4000, `${took} ms after ${quick} ms of ${fast}`);
+    longest = Math.max(longest, waited);
   }
+  assert.equal(longest, 8 * 493, 'the slowest case is among these');
 });
 
 test('a walk at full speed or at 30 frames a second, with hiccups, leaves the picture alone', (t) => {

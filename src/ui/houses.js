@@ -21,6 +21,12 @@ function plan(house) {
 
 const nameOf = ({ name }) => name || WORDS.noNameHouse;
 
+/** The same house in a newer list. The open one can have got another id. */
+const same = (houses, entry) => houses.find((h) => (entry.open ? h.open : h.id === entry.id));
+
+/** All that a page shows about the houses, to see whether it has to be drawn again. */
+const traceOf = ({ houses, problem, removed, full }) => JSON.stringify([houses, problem, removed && [removed.id, removed.name], full]);
+
 /**
  * @param {object} o
  * @param {() => object} o.session the app state
@@ -31,8 +37,16 @@ export function createHousesScreen({ session, press, lock }) {
   const title = el('h2', 'houses-title');
   const content = el('div', 'houses-body scroll');
   let leave = close; // what the cross does
+  let trace = null; // of the houses this page shows
+  let redraw = null; // draws this page with the houses as they are now; null when it shows none
   const node = el('section', 'houses', { hidden: '', 'aria-label': WORDS.houses },
     el('div', 'houses-head', {}, title, button('round', '✕', 'Go back', press(() => leave()))), content);
+
+  /** The houses as they are now, also when another tab has changed them. */
+  function look() {
+    session().catchUp();
+    return session().houses();
+  }
 
   function show(words, back, ...parts) {
     title.textContent = words;
@@ -45,28 +59,44 @@ export function createHousesScreen({ session, press, lock }) {
 
   function close() {
     node.hidden = true;
+    redraw = null;
     content.replaceChildren();
     lock();
   }
 
+  /** Draws the page again when the houses on it have changed. Gives whether it did. */
+  function refresh() {
+    if (!redraw || traceOf(look()) === trace) return false;
+    const { scrollTop } = content;
+    redraw();
+    content.scrollTop = scrollTop;
+    return true;
+  }
+
+  /** What a button on a page with houses does. A tap meant for something that has changed only shows the change. */
+  const pressHere = (act) => press(() => { if (!refresh()) act(); });
+
   function showList() {
-    const { houses, problem, removed } = session().houses();
+    const now = look();
+    const { houses, problem, removed } = now;
+    trace = traceOf(now);
+    redraw = showList;
     const parts = [];
     if (removed) {
-      parts.push(el('button', 'btn bring-back', { type: 'button', click: press(() => { session().bringBack(); showList(); }) },
+      parts.push(el('button', 'btn bring-back', { type: 'button', click: pressHere(() => { session().bringBack(removed.id); showList(); }) },
         el('span', 'icon', { text: '↩\uFE0E', 'aria-hidden': 'true' }),
         el('span', 'words', { text: `${WORDS.bringBack} ${nameOf(removed)}` })));
     }
     if (problem) parts.push(el('p', 'houses-words', { text: WORDS.list[problem] ?? WORDS.list.unavailable }));
     parts.push(el('div', 'house-cards', {},
-      button('house-new', '➕', WORDS.newHouse, press(() => { if (session().newHouse()) close(); }), WORDS.newHouse),
+      button('house-new', '➕', WORDS.newHouse, pressHere(() => { if (session().newHouse()) close(); }), WORDS.newHouse),
       ...houses.map(card)));
     show(WORDS.houses, close, ...parts);
   }
 
   function card(entry) {
     const { id, house, problem, open, kept } = entry;
-    const main = el('button', 'btn house-main', { type: 'button', click: press(() => { if (session().openHouse(id)) close(); }) },
+    const main = el('button', 'btn house-main', { type: 'button', click: pressHere(() => { if (session().openHouse(id)) close(); }) },
       house ? plan(house) : el('span', 'plan', { 'aria-hidden': 'true' }, el('span', 'icon', { text: problem === 'newer-save' ? '🎁' : '🩹' })),
       el('span', 'house-name', { text: nameOf(entry) }));
     const box = el('div', 'house', {}, main);
@@ -79,14 +109,22 @@ export function createHousesScreen({ session, press, lock }) {
       main.append(el('span', 'house-problem', { text: WORDS.card[problem] ?? WORDS.card.unavailable }));
       return box; // it cannot be drawn or asked about, so it stays
     }
-    const tools = el('div', 'house-tools', {}, button('round', '✏️', 'Change the name', press(() => showName(entry))));
-    if (kept) tools.append(button('round', '🗑️', WORDS.remove, press(() => showRemove(entry))));
+    const tools = el('div', 'house-tools', {}, button('round', '✏️', 'Change the name', pressHere(() => showName(entry))));
+    if (kept) tools.append(button('round', '🗑️', WORDS.remove, pressHere(() => showRemove(entry))));
     box.append(tools);
     return box;
   }
 
-  function showRemove(entry) {
-    const { removed, full } = session().houses();
+  function showRemove(asked) {
+    const now = look();
+    const entry = same(now.houses, asked);
+    if (!entry?.house || !entry.kept) {
+      showList(); // it is gone
+      return;
+    }
+    const { removed, full } = now;
+    trace = traceOf(now);
+    redraw = () => showRemove(entry);
     const warnings = [];
     if (full && !entry.open) warnings.push(WORDS.forGood);
     if (removed) warnings.push(WORDS.lastChance(nameOf(removed)));
@@ -95,10 +133,11 @@ export function createHousesScreen({ session, press, lock }) {
       el('p', 'house-name', { text: nameOf(entry) }),
       ...warnings.map((text) => el('p', 'houses-words', { text })),
       button('keep', '👍', WORDS.keepIt, press(showList), WORDS.keepIt),
-      button('really', '🗑️', WORDS.remove, press(() => { session().removeHouse(entry.id); showList(); }), WORDS.remove)));
+      button('really', '🗑️', WORDS.remove, pressHere(() => { session().removeHouse(entry.id); showList(); }), WORDS.remove)));
   }
 
   function showName(entry) {
+    redraw = null; // what is typed stays
     const input = el('input', 'name-input', {
       type: 'text', maxlength: '24', 'aria-label': WORDS.naming,
       autocomplete: 'off', autocorrect: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'done',
@@ -117,7 +156,8 @@ export function createHousesScreen({ session, press, lock }) {
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       press(() => {
-        if (session().renameHouse(entry.id, input.value)) done();
+        const { id } = same(look().houses, entry) ?? entry;
+        if (session().renameHouse(id, input.value)) done();
         else if (input.value.trim()) input.blur(); // the keyboard could cover the message
       })();
     });
@@ -130,5 +170,7 @@ export function createHousesScreen({ session, press, lock }) {
   return {
     node,
     open: showList,
+    /** To be called when another tab can have changed the houses. */
+    refresh,
   };
 }

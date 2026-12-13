@@ -23,6 +23,11 @@ const CLOSE_SCALE = 48;
 /** The model said no to this edit, as opposed to something being broken. */
 const refused = (e) => e instanceof ModelError && !e.code.startsWith('bad-');
 
+// The house cannot be written to its place any more, so the store finds it one.
+const DISPLACED = ['changed', 'removed', 'damaged', 'newer-save', 'missing'];
+// Trouble without a failed save: the house on the screen is stored no more, but nothing is lost by that.
+const NOTICES = ['removed', 'newer-save'];
+
 const byId = (list, id) => list.find((x) => x.id === id);
 
 const NAME_LENGTH = 24; // the most the model takes, in characters as they look on the screen
@@ -40,10 +45,11 @@ const tidyName = (text) => Array.from(new Intl.Segmenter().segment(text.trim()),
  * @param {(text: string) => void} [o.say] show a passing message
  * @param {(text: string) => void} [o.tell] show a message that waits to be dismissed
  * @param {(error: unknown) => void} [o.report] record an unexpected error
+ * @param {() => void} [o.letGo] end every touch; called before a house from another tab comes in
  */
 export function createSession({
   view, store, clearArea,
-  onChange = () => {}, say = () => {}, tell = say, report = (e) => console.error(e),
+  onChange = () => {}, say = () => {}, tell = say, report = (e) => console.error(e), letGo = () => {},
 }) {
   let mode = 'build';
   let tool = 'rooms'; // rooms | stuff | paint
@@ -58,25 +64,28 @@ export function createSession({
   let world = null;
   let pets = null; // state for stepPets while walking, when the house has pets
   let time = 'day'; // day | night
-  let unsaved = false;
-  let trouble = null; // why the last save failed
+  let unsaved = false; // the store does not have the latest changes, and no other house has them
+  let trouble = null; // why the last save failed, or one of NOTICES
   const hints = new Map();
 
   let history; // of the open house
-  let name; // its name, which undo and redo leave alone
-  let named = {}; // { from, to }: a house from the history, and the same one under that name
+  let id; // its id and its name, which undo and redo leave alone
+  let name;
+  let marked = {}; // { from, to }: a house from the history, and the same one with that id and name
   begin(loadHouse() ?? freshHouse());
 
   function house() {
     const from = history.current;
-    if (from.name === name) return from;
-    if (named.from !== from || named.to.name !== name) named = { from, to: model.renameHouse(from, name) };
-    return named.to;
+    if (from.id === id && from.name === name) return from;
+    if (marked.from !== from || marked.to.id !== id || marked.to.name !== name) {
+      marked = { from, to: model.copyHouse(from.name === name ? from : model.renameHouse(from, name), id) };
+    }
+    return marked.to;
   }
 
   function begin(next) {
     history = createHistory(next);
-    name = next.name;
+    ({ id, name } = next);
   }
 
   // --- saving ---
@@ -102,11 +111,37 @@ export function createSession({
     return last;
   }
 
-  /** Stores the open house. Returns null when that worked, else the problem. */
-  function put() {
-    const { ok, problem } = ask(() => store.save(house()));
-    if (ok) unsaved = false;
-    trouble = ok ? null : problem ?? 'unavailable';
+  /** News about the open house from the store; null when there is none, and when the store cannot tell. */
+  function getNews() {
+    try {
+      const news = store.news(house());
+      return news?.problem === 'unavailable' ? null : news;
+    } catch (e) {
+      report(e);
+      return null;
+    }
+  }
+
+  /** Whether the house would be lost, or its last changes, if the app closed now. */
+  function atRisk() {
+    const news = getNews();
+    return news ? news.mine : unsaved;
+  }
+
+  /**
+   * Stores the open house. When something else is in its place, it goes on as a house of its own, which is
+   * told with one of `words`. Returns null when that worked, else the problem.
+   */
+  function put(words = WORDS.twoTabs) {
+    let result = ask(() => store.save(house()));
+    const taken = DISPLACED.includes(result.problem) ? result.problem : null;
+    if (taken) result = ask(() => store.setAside(house()));
+    trouble = result.ok ? null : result.problem ?? 'unavailable';
+    unsaved = !result.ok && trouble !== 'removed'; // the house that was removed is this very one
+    if (taken && result.ok) {
+      ({ id } = result);
+      if (words[taken]) tell(words[taken]);
+    }
     return trouble;
   }
 
@@ -121,17 +156,75 @@ export function createSession({
   function save() {
     const before = trouble;
     const problem = put();
-    if (problem && !before) explain(WORDS.save, problem);
+    const told = before === problem || (before && ![before, problem].some((one) => NOTICES.includes(one)));
+    if (problem && !told) explain(['missing', 'damaged'].includes(getNews()?.problem) ? WORDS.lost : WORDS.save, problem);
     return !problem;
   }
 
-  /** A second try, asked for by the player. */
+  /** A second try, asked for by the player. It also brings back a house that was removed in another tab. */
   function retrySave() {
-    trouble = null; // so a new failure is told again
-    const ok = save();
+    const before = trouble;
+    catchUp();
+    let ok = !trouble;
+    if (NOTICES.includes(trouble) && !unsaved) {
+      if (trouble !== before) return false; // only just told
+      if (trouble === 'newer-save') explain(WORDS.save, trouble);
+      else if (lastRemoved()?.id === id) return bringBack(id);
+      else {
+        ok = !put({});
+        if (!ok) explain(WORDS.save, trouble);
+      }
+    } else if (!ok) {
+      trouble = null; // so a new failure is told again
+      ok = save();
+    }
     if (ok) say(WORDS.saved);
     onChange();
     return ok;
+  }
+
+  /**
+   * Looks what other tabs have done with the open house, and takes over a later version. To be called when
+   * this tab is shown again and when another tab saves. During a walk the house stays as it is; exitWalk
+   * looks again.
+   */
+  function catchUp() {
+    if (mode !== 'build') return;
+    const news = getNews();
+    if (news?.mine) save(); // nobody else has this one
+    else if (news?.house) takeOver();
+    else if (news) {
+      const before = trouble;
+      trouble = news.problem;
+      unsaved = false;
+      if (trouble !== before) explain(WORDS.save, trouble);
+    } else if (NOTICES.includes(trouble) && !unsaved) trouble = null; // it is back as it was
+    else return;
+    onChange();
+  }
+
+  function takeOver() {
+    const { house: next } = ask(() => store.open(id));
+    if (!next) return;
+    letGo();
+    dragCancel();
+    // A new history: undo would put the house from before back over the work from the other tab.
+    begin(next);
+    sel = null;
+    unsaved = false;
+    trouble = null;
+    show();
+    showAll();
+  }
+
+  /**
+   * Saves what is in no other place. To be called when this tab is left. What another tab has done with the
+   * house stays as it is, and is looked at when this tab is shown again.
+   */
+  function flush() {
+    if (!atRisk()) return;
+    save();
+    onChange();
   }
 
   // --- drawing ---
@@ -548,6 +641,7 @@ export function createSession({
     view.setMode('build');
     view.setPets(null);
     showSelection();
+    catchUp();
   }
 
   function look(dx, dy) {
@@ -588,13 +682,14 @@ export function createSession({
 
   /**
    * Every house for the list, the open one as it is now. `kept` is false for an open house that is not in
-   * the store: a new one nobody has changed, or one that could not be saved. `full` tells that a house waits
-   * for space; it takes the place of the next one that is removed, which then cannot come back.
+   * the store: a new one nobody has changed, one that could not be saved, or one that was removed or saved by
+   * a newer app in another tab. `full` tells that a house waits for space; it takes the place of the next one
+   * that is removed, which then cannot come back.
    */
   function houses() {
     const { houses: found, problem } = stored();
     const now = { id: house().id, name, house: house(), problem: null, open: true };
-    const list = found.map((h) => (h.id === now.id ? { ...now, kept: true } : { ...h, open: false, kept: true }));
+    const list = found.map((h) => (h.id === now.id ? { ...now, kept: trouble !== 'newer-save' } : { ...h, open: false, kept: true }));
     if (!list.some((h) => h.open)) list.push({ ...now, kept: false });
     return { houses: list, problem, removed: lastRemoved(), full: unsaved && trouble === 'full' };
   }
@@ -613,15 +708,16 @@ export function createSession({
     begin(next);
     sel = null;
     tool = 'rooms';
+    unsaved = false;
     trouble = null;
     show();
     showAll();
     onChange();
   }
 
-  /** Saves what is not stored yet before the open house goes. A failure is told with `words`. */
+  /** Saves what is in no other place before the open house goes. A failure is told with `words`. */
   function secured(words) {
-    const problem = unsaved ? put() : null;
+    const problem = atRisk() ? put() : null;
     if (problem) {
       explain(words, problem);
       onChange();
@@ -637,12 +733,12 @@ export function createSession({
   }
 
   /** True when that house is open afterwards. */
-  function openHouse(id) {
+  function openHouse(wanted) {
     dragCancel();
     if (mode !== 'build') return false;
-    if (id === house().id) return true;
+    if (wanted === id) return true;
     if (!secured(WORDS.stay)) return false;
-    const { house: next, problem } = ask(() => store.open(id));
+    const { house: next, problem } = ask(() => store.open(wanted));
     if (!next) {
       explain(WORDS.open, problem);
       return false;
@@ -652,7 +748,7 @@ export function createSession({
   }
 
   /** True when the house has the new name, stored or not. */
-  function renameHouse(id, text) {
+  function renameHouse(which, text) {
     dragCancel();
     if (mode !== 'build') return false;
     const wanted = tidyName(text);
@@ -660,7 +756,8 @@ export function createSession({
       say(WORDS.noName);
       return false;
     }
-    if (id !== house().id) return renameOther(id, wanted);
+    if (which !== id) return renameOther(which, wanted);
+    catchUp(); // the name is for the latest version
     if (wanted === name) return true;
     const next = attempt(() => model.renameHouse(house(), wanted), WORDS.oops);
     if (!next) return false;
@@ -673,38 +770,36 @@ export function createSession({
     return true;
   }
 
-  function renameOther(id, wanted) {
-    const list = stored();
-    const entry = byId(list.houses, id);
-    if (!entry?.house) {
-      explain(WORDS.rename, entry?.problem ?? list.problem ?? 'missing');
-      return false;
-    }
-    const next = attempt(() => model.renameHouse(entry.house, wanted), WORDS.oops);
-    if (!next) return false;
-    const { ok, problem } = ask(() => store.save(next));
+  function renameOther(which, wanted) {
+    const { ok, problem } = ask(() => store.rename(which, wanted));
     if (!ok) explain(WORDS.rename, problem);
-    // Saving made that one the house to start with next time; this puts the open one back.
-    else ask(() => store.open(house().id));
     return ok;
   }
 
   /** True when the house is gone. When it was the open one, the next in the list opens, or a new one. */
-  function removeHouse(id) {
+  function removeHouse(which) {
     dragCancel();
     if (mode !== 'build') return false;
-    const wasOpen = id === house().id;
+    const wasOpen = which === id;
     if (wasOpen && !secured(WORDS.keep)) return false;
+    const news = wasOpen ? getNews() : null;
+    if (news && news.problem !== 'removed') {
+      // The player has not seen what would go.
+      if (news.house) catchUp();
+      else explain(WORDS.notRemoved, news.problem);
+      return false;
+    }
+    const going = wasOpen ? id : which; // the open one can have got a new place just now
     const list = stored().houses;
-    const { ok, problem } = ask(() => store.remove(id));
+    const { ok, problem } = news ? { ok: true } : ask(() => store.remove(going));
     if (!ok) {
       explain(WORDS.notRemoved, problem);
       return false;
     }
     if (wasOpen) {
-      const at = list.findIndex((h) => h.id === id);
-      change(firstToOpen([...list.slice(at + 1), ...list.slice(0, at).reverse()]) ?? freshHouse());
-    } else if (unsaved && !put()) {
+      const at = list.findIndex((h) => h.id === going);
+      change(firstToOpen([...list.slice(at + 1), ...list.slice(0, Math.max(at, 0)).reverse()]) ?? freshHouse());
+    } else if (unsaved && atRisk() && !put()) {
       say(WORDS.saved); // there is space again
       onChange();
     }
@@ -712,18 +807,21 @@ export function createSession({
   }
 
   function firstToOpen(list) {
-    for (const { id } of list) {
-      const next = ask(() => store.open(id)).house;
+    for (const one of list) {
+      const next = ask(() => store.open(one.id)).house;
       if (next) return next;
     }
     return null;
   }
 
-  /** Puts the last removed house back in the list. */
-  function bringBack() {
-    const { ok, problem } = ask(() => store.restore());
-    if (ok) say(WORDS.isBack);
-    else explain(WORDS.restore, problem);
+  /** Puts a removed house back in the list, if it is still the last one that was removed. */
+  function bringBack(which) {
+    const last = lastRemoved();
+    const { ok, problem } = last && last.id !== which ? { ok: false, problem: 'missing' } : ask(() => store.restore());
+    if (ok) {
+      say(WORDS.isBack);
+      catchUp(); // it can be the open one
+    } else explain(WORDS.restore, problem);
     return ok;
   }
 
@@ -743,8 +841,7 @@ export function createSession({
     setPart(p) { part = p; onChange(); },
     enterWalk, exitWalk, look, walk, movePets, toggleTime, retrySave, targetRoom, reframe,
     houses, newHouse, openHouse, renameHouse, removeHouse, bringBack,
-    /** Saves edits that have not reached the store yet. */
-    flush() { if (unsaved) { save(); onChange(); } },
+    catchUp, flush,
     /** Screen rectangle of the selected thing while its buttons may show, else null. */
     selectionRect() {
       if (mode !== 'build' || !sel || (drag && drag.kind !== 'size')) return null;

@@ -41,6 +41,13 @@ export const WORDS = {
     unavailable: 'I can’t look for your houses here.',
   },
 
+  // Why the house on the screen got a place of its own in the list, by what was in its place. All are kept.
+  twoTabs: {
+    changed: 'There are two versions of your house now. I kept both! Tap 🏘️ to see them. If Crea-live is open twice, close the other one.',
+    removed: 'This house was removed, but you made new changes here. So I saved it again. If Crea-live is open twice, close the other one.',
+    'newer-save': 'A newer Crea-live changed this house too. I kept both! Close Crea-live and open it again.',
+  },
+
   // What went wrong, by the problem the store gives. These stay until they are dismissed.
   // `fullHelp` is for when there is another house to remove.
   load: {
@@ -53,10 +60,18 @@ export const WORDS = {
   save: {
     damaged: 'I can’t save this house! What you build now will be gone when you close Crea-live.',
     'newer-save': 'A newer Crea-live changed this house, so I can’t save it here. Close Crea-live and open it again.',
+    // ⚠️ is the button that does it.
+    removed: 'This house was removed. Tap ⚠️ to bring it back, or tap 🏘️ for your other houses. If Crea-live is open twice, close the other one.',
     missing: 'I can’t save this house! What you build now will be gone when you close Crea-live.',
     full: 'There is no space to save! What you build now will be gone when you close Crea-live.',
     fullHelp: 'There is no space to save! Tap 🏘️ and remove a house you don’t need. Or what you build now will be gone when you close Crea-live.',
     unavailable: 'I can’t save here! What you build now will be gone when you close Crea-live.',
+  },
+  // The stored copy of the open house is gone or broken, and it could not be saved again.
+  lost: {
+    full: 'I can’t find the saved copy of this house, and there is no space to save it again! It will be gone when you close Crea-live.',
+    fullHelp: 'I can’t find the saved copy of this house, and there is no space to save it again! Tap 🏘️ and remove a house you don’t need. Or it will be gone when you close Crea-live.',
+    unavailable: 'I can’t find the saved copy of this house, and I can’t save it again! It will be gone when you close Crea-live.',
   },
   // The open house could not be saved, so it stays open.
   stay: {

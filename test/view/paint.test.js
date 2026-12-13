@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ShaderChunk, ShaderLib } from '../../vendor/three/three.module.js';
 import { PATTERNS } from '../../src/model/catalog.js';
 import { paintRoom } from '../../src/model/house.js';
+import { createPaint } from '../../src/view/paint.js';
 import { createHouseScene } from '../../src/view/scene.js';
 import { bigHouse, triangles, visibleMeshes } from './helpers.js';
 
@@ -26,15 +27,37 @@ test('rooms and furniture work out their light at the corners, not for every pix
     assert.ok(material.isMeshLambertMaterial, 'three.js gives it the lights');
     const shader = { vertexShader: ShaderLib.lambert.vertexShader, fragmentShader: ShaderLib.lambert.fragmentShader };
     material.onBeforeCompile(shader);
-    const corner = whole(shader.vertexShader), pixel = whole(shader.fragmentShader);
-    for (const light of ['hemisphereLights[ 0 ]', 'directionalLights[ 0 ]']) {
-      const used = corner.slice(corner.indexOf('void main()'));
-      assert.ok(used.includes(light) && !pixel.includes(light), light);
+    const corner = whole(shader.vertexShader);
+    for (const light of ['hemisphereLights', 'directionalLights']) {
+      const used = (source) => whole(source).split('void main()')[1].includes(`${light}[`);
+      assert.ok(used(ShaderLib.lambert.fragmentShader), `${light}: three.js reads it for every pixel`);
+      assert.ok(used(shader.vertexShader) && !used(shader.fragmentShader), light);
     }
     // The colour is there before it is lit, and nothing sets it afterwards.
     const main = corner.slice(corner.indexOf('void main()'));
     assert.ok(main.lastIndexOf('instanceColor') < main.indexOf('toSun') && main.indexOf('vColor = ') < main.indexOf('vColor.rgb *= ( getHemi'));
   }
+});
+
+// Runs the lines that light a corner as plain numbers: a facing is the cosine of its angle to the sun.
+function brightness(facing, { sky, sun }) {
+  const shader = {};
+  createPaint().onBeforeCompile(shader);
+  const [lines] = shader.vertexShader.match(/vec3 facing = [\s\S]*?vColor\.rgb \*= [^;]*;/);
+  const run = new Function('transformedNormal', 'hemisphereLights', 'directionalLights', `
+    const normalize = (v) => v, dot = (a, b) => a * b, { max } = Math, RECIPROCAL_PI = 1 / Math.PI, vColor = { rgb: 1 };
+    const getHemisphereLightIrradiance = (light) => light;
+    ${lines.replace(/\b(vec3|float) /g, 'const ')}
+    return vColor.rgb;`);
+  return run(facing, [sky], [{ direction: 1, color: sun }]) * Math.PI;
+}
+
+test('a corner gets the light of the sky, and that of the sun by how much it faces it', () => {
+  const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} and ${b}`);
+  close(brightness(1, { sky: 2, sun: 3 }), 5);
+  close(brightness(0.5, { sky: 2, sun: 3 }), 3.5);
+  close(brightness(-0.5, { sky: 2, sun: 3 }), 2);
+  close(brightness(1, { sky: 0, sun: 3 }), 3);
 });
 
 test('the scene has the two lights the paint knows about', () => {

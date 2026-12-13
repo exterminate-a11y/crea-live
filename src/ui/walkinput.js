@@ -3,7 +3,7 @@
 export const STICK_RADIUS = 52; // CSS px from the centre to full speed
 export const DEAD_ZONE = 0.14; // part of the radius that counts as standing still
 export const WALK_SPEED = 2.6; // cells per second
-export const LOOK_SPEED = 0.0065; // radians per CSS px
+const LOOK_SPEED = 0.0065; // radians per CSS px
 export const MAX_PITCH = 1.1;
 export const MAX_FRAME = 0.1; // seconds; longer gaps are treated as this long
 
