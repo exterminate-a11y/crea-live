@@ -1,0 +1,475 @@
+// App state: mode, tool, selection, undo history and saving. No DOM.
+// Changes the house only through model functions, and tells the view what to draw.
+
+import * as model from '../model/house.js';
+import { createHistory } from '../model/history.js';
+import { startWalk, buildWorld, step } from '../model/walk.js';
+import { ModelError } from '../model/errors.js';
+import { screenRect, mostVisible } from './overlay.js';
+import { walkDelta, turn } from './walkinput.js';
+import { WORDS } from './words.js';
+
+const HINT_LIMIT = 2;
+const REACH = 12; // cells an edge can travel in one drag; the model allows no bigger room
+
+/** The model said no to this edit, as opposed to something being broken. */
+const refused = (e) => e instanceof ModelError && !e.code.startsWith('bad-');
+
+const byId = (list, id) => list.find((x) => x.id === id);
+
+/**
+ * @param {object} o
+ * @param {object} o.view the 3D view, or anything with the same methods
+ * @param {object} o.store from createStore()
+ * @param {() => {x0:number,y0:number,x1:number,y1:number}} o.clearArea screen area not covered by buttons
+ * @param {() => void} [o.onChange] something the buttons show has changed
+ * @param {(text: string) => void} [o.say] show a passing message
+ * @param {(text: string) => void} [o.tell] show a message that waits to be dismissed
+ * @param {(error: unknown) => void} [o.report] record an unexpected error
+ */
+export function createSession({
+  view, store, clearArea,
+  onChange = () => {}, say = () => {}, tell = say, report = (e) => console.error(e),
+}) {
+  let mode = 'build';
+  let tool = 'rooms'; // rooms | stuff | paint
+  let sel = null; // { roomId } | { itemId } | null
+  let paintId = null;
+  let part = 'wall'; // wall | floor
+  let drag = null; // { kind, id, dx, dz, next, ... }
+  let walker = null;
+  let world = null;
+  let unsaved = false;
+  let saveOk = true;
+  let frozen = false; // true: leave the stored house alone
+  const hints = new Map();
+
+  const loaded = loadHouse();
+  const history = createHistory(loaded ?? model.createHouse());
+  const house = () => history.current;
+
+  // --- saving ---
+
+  function loadHouse() {
+    let result;
+    try {
+      result = store.load();
+    } catch (e) {
+      report(e);
+      result = { house: null, problem: 'damaged' };
+    }
+    if (result.problem) {
+      // The store copies a damaged save aside before replacing it. A save from a newer app is
+      // healthy and worth more than anything built on top of it, so it is left alone.
+      frozen = result.problem === 'newer-save';
+      saveOk = result.problem === 'damaged';
+      tell(WORDS.load[result.problem] ?? WORDS.load.unavailable);
+    }
+    return result.house;
+  }
+
+  /** True when the house is safely stored. */
+  function save() {
+    if (frozen) return false;
+    let result;
+    try {
+      result = store.save(house());
+    } catch (e) {
+      report(e);
+      result = { ok: false, problem: 'unavailable' };
+    }
+    if (result.ok) unsaved = false;
+    else if (saveOk) tell(WORDS.save[result.problem] ?? WORDS.save.unavailable);
+    saveOk = result.ok;
+    return result.ok;
+  }
+
+  /** A second try, asked for by the player. */
+  function retrySave() {
+    const before = saveOk;
+    saveOk = true; // so a new failure is told again
+    const ok = save();
+    if (frozen) {
+      saveOk = before;
+      tell(WORDS.load['newer-save']);
+    } else if (ok) say(WORDS.saved);
+    onChange();
+    return ok;
+  }
+
+  // --- drawing ---
+
+  function show() {
+    if (sel?.roomId && !byId(house().rooms, sel.roomId)) sel = null;
+    if (sel?.itemId && !byId(house().items, sel.itemId)) sel = null;
+    view.setHouse(house());
+    showSelection();
+  }
+
+  function showSelection() {
+    view.setSelection(mode === 'build' ? sel : null);
+    onChange();
+  }
+
+  function select(next) {
+    sel = next;
+    showSelection();
+  }
+
+  function commit(next) {
+    history.push(next);
+    unsaved = true;
+    show();
+    save();
+    onChange();
+  }
+
+  /** Runs an edit; a refusal from the model becomes a message instead of an error. */
+  function attempt(fn, words = WORDS.noFit) {
+    try {
+      return fn();
+    } catch (e) {
+      if (!refused(e)) report(e);
+      say(words);
+      return null;
+    }
+  }
+
+  function hint(words) {
+    const n = hints.get(words) ?? 0;
+    hints.set(words, n + 1);
+    if (n < HINT_LIMIT) say(words);
+  }
+
+  const roomRect = (r) => ({ x0: r.x, z0: r.z, x1: r.x + r.w, z1: r.z + r.d });
+
+  function itemCentre(h, id) {
+    const item = byId(h.items, id);
+    const room = byId(h.rooms, item.roomId);
+    return { x: room.x + item.x, z: room.z + item.z };
+  }
+
+  /** Brings the house into view when the given world rectangle is not completely in sight. */
+  function reveal(rect) {
+    const r = screenRect(view.toScreen, rect);
+    const a = clearArea();
+    if (r.x0 < a.x0 || r.x1 > a.x1 || r.y0 < a.y0 || r.y1 > a.y1) view.frameHouse();
+    showSelection();
+  }
+
+  // --- dragging ---
+
+  function hitTest(x, y) {
+    const hit = view.pick(x, y) ?? {};
+    const item = hit.itemId ? byId(house().items, hit.itemId) : null;
+    return { itemId: item?.id ?? null, roomId: item?.roomId ?? hit.roomId ?? null };
+  }
+
+  function canDrag(t) {
+    if (mode !== 'build') return false;
+    if (t.handle) return true;
+    if (tool === 'rooms') return !!t.roomId && t.roomId === sel?.roomId;
+    if (tool === 'stuff') return !!t.itemId;
+    return false;
+  }
+
+  const canHold = (t) => mode === 'build' && tool === 'rooms' && !t.handle && !!t.roomId && t.roomId !== sel?.roomId;
+
+  function dragStart({ target, x, y }) {
+    dragCancel();
+    const at = view.pick(x, y);
+    if (target.handle) {
+      const room = byId(house().rooms, sel?.roomId);
+      if (!room) return;
+      const { handle } = target;
+      const ends = { n: room.z, s: room.z + room.d, w: room.x, e: room.x + room.w };
+      const edge = ends[handle];
+      const far = ends[{ n: 's', s: 'n', w: 'e', e: 'w' }[handle]];
+      const sideways = handle === 'w' || handle === 'e';
+      drag = { kind: 'size', id: room.id, sideways, edge, far, off: edge - (sideways ? at.x : at.z), to: edge, next: null };
+    } else if (tool === 'stuff') {
+      const c = itemCentre(house(), target.itemId);
+      drag = { kind: 'item', id: target.itemId, dx: c.x - at.x, dz: c.z - at.z, next: null };
+      select({ itemId: target.itemId });
+    } else {
+      const room = byId(house().rooms, target.roomId);
+      if (!room) return;
+      drag = { kind: 'room', id: room.id, dx: room.x - at.x, dz: room.z - at.z, next: null };
+    }
+    onChange();
+  }
+
+  function dragMove({ x, y }) {
+    if (!drag) return;
+    const at = view.pick(x, y);
+    try {
+      if (drag.kind === 'size') sizeTo(drag.sideways ? at.x : at.z);
+      else if (drag.kind === 'room') roomTo(at.x + drag.dx, at.z + drag.dz);
+      else itemTo(at.x + drag.dx, at.z + drag.dz);
+    } catch (e) {
+      // Refused spots keep the last good preview.
+      if (!refused(e)) report(e);
+    }
+    onChange();
+  }
+
+  function roomTo(x, z) {
+    const now = byId(house().rooms, drag.id);
+    const spot = model.snapRoom(house(), drag.id, x, z);
+    const next = model.moveRoom(house(), drag.id, x, z);
+    // The same house for a different spot means the furniture does not allow the move.
+    drag.blocked = next === house() && (spot.x !== now.x || spot.z !== now.z);
+    drag.next = next === house() ? null : next;
+    view.preview({ roomId: drag.id, x: spot.x, z: spot.z, ok: !drag.blocked });
+  }
+
+  function itemTo(x, z) {
+    const next = model.moveItem(house(), drag.id, x, z);
+    drag.next = next === house() ? null : next;
+    view.preview({ itemId: drag.id, ...itemCentre(next, drag.id), ok: true });
+  }
+
+  // The model stops an edge at the next room. Furniture in the way makes it refuse instead,
+  // so this steps back towards the old edge until the furniture fits.
+  function sizeTo(pos) {
+    const { edge, far, off } = drag;
+    let want = Math.round(Math.max(edge - REACH, Math.min(edge + REACH, pos + off)));
+    want = edge > far ? Math.max(want, far + 1) : Math.min(want, far - 1);
+    if (want === drag.to) return;
+    drag.to = want;
+    drag.next = null;
+    const back = Math.sign(edge - want);
+    for (let at = want; at !== edge && !drag.next; at += back) {
+      const size = { [drag.sideways ? 'x' : 'z']: Math.min(at, far), [drag.sideways ? 'w' : 'd']: Math.abs(at - far) };
+      const next = model.resizeRoom(house(), drag.id, size);
+      if (next !== house()) drag.next = next;
+    }
+    drag.blocked = !drag.next && want !== edge;
+    view.setHouse(drag.next ?? house());
+  }
+
+  function dragEnd() {
+    if (!drag) return;
+    const { next, blocked } = drag;
+    drag = null;
+    view.preview(null);
+    if (next) commit(next);
+    else {
+      show();
+      if (blocked) say(WORDS.noFit);
+    }
+  }
+
+  function dragCancel() {
+    if (!drag) return;
+    drag = null;
+    view.preview(null);
+    show();
+  }
+
+  // --- taps and camera ---
+
+  function tap({ target, held }) {
+    if (mode !== 'build' || target.handle) return;
+    const { itemId, roomId } = target;
+    if (tool === 'paint') {
+      paint(roomId);
+    } else if (tool === 'stuff') {
+      select(itemId ? { itemId } : roomId ? { roomId } : null);
+    } else if (itemId && roomId === sel?.roomId && !held) {
+      // A second tap reaches through the chosen room to the thing inside it.
+      tool = 'stuff';
+      select({ itemId });
+    } else {
+      select(roomId ? { roomId } : null);
+    }
+  }
+
+  function pan({ dx, dy, target, first }) {
+    view.panBy(dx, dy);
+    if (first && tool === 'rooms' && target?.roomId) hint(WORDS.tapThenDrag);
+    onChange();
+  }
+
+  function pinch({ factor, x, y, dx, dy }) {
+    if (dx || dy) view.panBy(dx, dy);
+    if (factor !== 1) view.zoomBy(factor, x, y);
+    onChange();
+  }
+
+  // --- edits from buttons; each one drops a drag that is still going on ---
+
+  function addRoom(type) {
+    dragCancel();
+    const near = targetRoom()?.id;
+    const r = attempt(() => model.addRoom(house(), type, near));
+    if (!r) return;
+    tool = 'rooms';
+    sel = { roomId: r.id };
+    commit(r.house);
+    reveal(roomRect(byId(house().rooms, r.id)));
+  }
+
+  /** The selected room, the room of the selected item, or the one filling most of the screen. */
+  function targetRoom() {
+    const h = house();
+    const id = sel?.roomId ?? (sel?.itemId && byId(h.items, sel.itemId)?.roomId);
+    return (id && byId(h.rooms, id)) || mostVisible(h.rooms, view.toScreen, clearArea()) || h.rooms[0] || null;
+  }
+
+  function addItem(kind) {
+    dragCancel();
+    const room = targetRoom();
+    if (!room) {
+      say(WORDS.roomFirst);
+      return;
+    }
+    const r = attempt(() => model.addItem(house(), kind, room.id));
+    if (!r) return;
+    if (r.id == null) {
+      say(WORDS.full);
+      return;
+    }
+    tool = 'stuff';
+    sel = { itemId: r.id };
+    commit(r.house);
+    reveal(model.itemRect(house(), byId(house().items, r.id)));
+  }
+
+  function removeSelected() {
+    dragCancel();
+    if (!sel) return;
+    const s = sel;
+    const next = attempt(() => (s.itemId ? model.removeItem(house(), s.itemId) : model.removeRoom(house(), s.roomId)));
+    if (!next) return;
+    sel = null;
+    commit(next);
+  }
+
+  function rotateSelected() {
+    dragCancel();
+    if (!sel?.itemId) return;
+    const { itemId } = sel;
+    const next = attempt(() => model.rotateItem(house(), itemId), WORDS.noTurn);
+    if (!next) return;
+    if (next === house()) say(WORDS.noTurn);
+    else commit(next);
+  }
+
+  function paint(roomId) {
+    if (!roomId) {
+      if (house().rooms.length === 0) say(WORDS.roomFirst);
+      return;
+    }
+    if (!paintId) {
+      say(WORDS.pickColour);
+      return;
+    }
+    const next = attempt(() => model.paintRoom(house(), roomId, { [part]: paintId }));
+    if (next && next !== house()) commit(next);
+  }
+
+  function travel(way) {
+    dragCancel();
+    if (mode !== 'build' || !history[way === 'undo' ? 'canUndo' : 'canRedo']) return;
+    history[way]();
+    unsaved = true;
+    show();
+    save();
+    onChange();
+  }
+
+  function setTool(next) {
+    dragCancel();
+    if (next === tool) return;
+    tool = next;
+    if (tool === 'paint' || (tool === 'rooms' && sel?.itemId)) sel = null;
+    showSelection();
+  }
+
+  // --- walking ---
+
+  function enterWalk() {
+    dragCancel();
+    if (mode === 'walk') return true;
+    if (house().rooms.length === 0) {
+      tool = 'rooms';
+      say(WORDS.roomFirst);
+      onChange();
+      return false;
+    }
+    const roomId = sel?.roomId ?? (sel?.itemId && byId(house().items, sel.itemId).roomId) ?? house().rooms[0].id;
+    const started = attempt(() => ({ at: startWalk(house(), roomId), world: buildWorld(house()) }), WORDS.oops);
+    if (!started) return false;
+    world = started.world;
+    walker = { x: started.at.x, z: started.at.z, yaw: started.at.yaw, pitch: 0 };
+    mode = 'walk';
+    view.setMode('walk');
+    view.setWalker(walker);
+    showSelection();
+    return true;
+  }
+
+  function exitWalk() {
+    if (mode !== 'walk') return;
+    mode = 'build';
+    walker = null;
+    world = null;
+    view.setMode('build');
+    showSelection();
+  }
+
+  function look(dx, dy) {
+    if (!walker) return;
+    walker = { ...walker, ...turn(walker, dx, dy) };
+    view.setWalker(walker);
+  }
+
+  function walk(vec, seconds) {
+    if (!walker || (vec.x === 0 && vec.y === 0)) return;
+    const { dx, dz } = walkDelta(vec, walker.yaw, seconds);
+    walker = { ...walker, ...step(world, { x: walker.x, z: walker.z }, dx, dz) };
+    view.setWalker(walker);
+  }
+
+  function start() {
+    view.setMode('build');
+    show();
+    if (house().rooms.length) view.frameHouse();
+    showSelection();
+  }
+
+  return {
+    start,
+    gestures: {
+      tap, hold: ({ roomId }) => select({ roomId }),
+      dragStart, dragMove, dragEnd, dragCancel, pan, pinch,
+    },
+    hitTest, canDrag, canHold,
+    addRoom, addItem, removeSelected, rotateSelected, setTool,
+    undo: () => travel('undo'),
+    redo: () => travel('redo'),
+    setPaint(id) { paintId = id; onChange(); },
+    setPart(p) { part = p; onChange(); },
+    enterWalk, exitWalk, look, walk, retrySave,
+    /** Saves edits that have not reached the store yet. */
+    flush() { if (unsaved) { save(); onChange(); } },
+    /** Screen rectangle of the selected thing while its buttons may show, else null. */
+    selectionRect() {
+      if (mode !== 'build' || !sel || (drag && drag.kind !== 'size')) return null;
+      const h = drag?.next ?? house();
+      const rect = sel.itemId ? model.itemRect(h, byId(h.items, sel.itemId)) : roomRect(byId(h.rooms, sel.roomId));
+      return screenRect(view.toScreen, rect);
+    },
+    get state() {
+      return {
+        mode, tool, sel, paintId, part, saveOk,
+        dragging: drag?.kind ?? null,
+        canUndo: history.canUndo, canRedo: history.canRedo,
+        empty: house().rooms.length === 0,
+      };
+    },
+    get house() { return house(); },
+    get walker() { return walker; },
+  };
+}

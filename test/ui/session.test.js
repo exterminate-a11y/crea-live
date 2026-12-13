@@ -1,0 +1,403 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createSession } from '../../src/ui/session.js';
+import { createGestures } from '../../src/ui/gestures.js';
+import { WORDS } from '../../src/ui/words.js';
+import { createStore } from '../../src/model/store.js';
+import { ITEMS, PAINTS, ROOM_TYPES } from '../../src/model/catalog.js';
+import { createHouseScene } from '../../src/view/scene.js';
+
+const WIDTH = 320;
+const HEIGHT = 496;
+
+function memory(entries = {}) {
+  const data = new Map(Object.entries(entries));
+  return {
+    data,
+    broken: false,
+    writes: 0,
+    getItem: (k) => data.get(k) ?? null,
+    setItem(k, v) {
+      if (this.broken) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' });
+      this.writes++;
+      data.set(k, String(v));
+    },
+  };
+}
+
+// The real scene, camera and picking; only the drawing is missing.
+function rig({ storage = memory(), store = createStore(storage) } = {}) {
+  const scene = createHouseScene();
+  scene.setSize(WIDTH, HEIGHT);
+  const previews = [];
+  const modes = [];
+  const view = {
+    ...scene,
+    preview: (p) => { previews.push(p); scene.preview(p); },
+    setMode: (m) => { modes.push(m); scene.setMode(m); },
+  };
+  const said = [];
+  const told = [];
+  const errors = [];
+  const session = createSession({
+    view, store,
+    clearArea: () => ({ x0: 4, y0: 68, x1: WIDTH - 4, y1: HEIGHT - 4 }),
+    say: (t) => said.push(t), tell: (t) => told.push(t), report: (e) => errors.push(e),
+  });
+  session.start();
+  let timer = null;
+  const g = createGestures({
+    hitTest: session.hitTest, canDrag: session.canDrag, canHold: session.canHold, on: session.gestures,
+    setTimer: (fn) => { timer = fn; return 1; }, clearTimer: () => { timer = null; },
+  });
+  const at = (x, z) => { const p = view.toScreen(x, z); return [p.x, p.y]; };
+  const room = (i = 0) => session.house.rooms[i];
+  const middle = (r) => at(r.x + r.w / 2, r.z + r.d / 2);
+  const item = (i = 0) => {
+    const it = session.house.items[i];
+    const r = session.house.rooms.find((x) => x.id === it.roomId);
+    return at(r.x + it.x, r.z + it.z);
+  };
+  function swipe([x, y], [tx, ty], target) {
+    g.down(1, x, y, target);
+    for (let i = 1; i <= 10; i++) g.move(1, x + ((tx - x) * i) / 10, y + ((ty - y) * i) / 10);
+  }
+  const drag = (from, to, target) => { swipe(from, to, target); g.up(1, ...to); };
+  const tap = (p) => { g.down(1, ...p); g.up(1, ...p); };
+  /** Undo steps available. */
+  const steps = () => {
+    let n = 0;
+    while (session.state.canUndo) { session.undo(); n++; }
+    for (let i = 0; i < n; i++) session.redo();
+    return n;
+  };
+  return {
+    storage, session, view, g, previews, modes, said, told, errors, at, room, middle, item, swipe, drag, tap, steps,
+    hold: () => timer?.(),
+  };
+}
+
+const cells = (r, dx, dz) => {
+  const a = r.at(0, 0);
+  const b = r.at(dx, dz);
+  return [b[0] - a[0], b[1] - a[1]];
+};
+const plus = (p, q) => [p[0] + q[0], p[1] + q[1]];
+
+test('adding a room selects it, shows it and saves it', () => {
+  const r = rig();
+  assert.equal(r.session.state.empty, true);
+  for (const type of ROOM_TYPES) {
+    r.session.addRoom(type.id);
+    const last = r.session.house.rooms.at(-1);
+    assert.deepEqual(r.session.state.sel, { roomId: last.id });
+    const rect = r.session.selectionRect();
+    assert.ok(rect.x0 >= 0 && rect.y0 >= 0 && rect.x1 <= WIDTH && rect.y1 <= HEIGHT);
+  }
+  assert.equal(r.steps(), ROOM_TYPES.length);
+  assert.equal(rig({ storage: r.storage }).session.house.rooms.length, ROOM_TYPES.length);
+  assert.deepEqual(r.errors, []);
+});
+
+test('dragging the selected room previews the snapped spot and commits it in one undo step', () => {
+  const r = rig();
+  r.session.addRoom('bedroom');
+  r.session.addRoom('kitchen');
+  const before = r.session.house;
+  const writes = r.storage.writes;
+  const from = r.middle(r.room(1));
+  const to = plus(r.middle(r.room(0)), cells(r, 0, 5));
+  r.swipe(from, to);
+  assert.equal(r.session.house, before, 'nothing changes until the finger lifts');
+  assert.equal(r.session.state.dragging, 'room');
+  const last = r.previews.at(-1);
+  r.g.up(1, ...to);
+  assert.equal(r.storage.writes, writes + 1);
+  assert.deepEqual([r.room(1).x, r.room(1).z], [last.x, last.z]);
+  assert.equal(r.previews.at(-1), null);
+  assert.equal(r.steps(), 3);
+  r.session.undo();
+  assert.equal(r.session.house, before);
+});
+
+test('dragging a room that is not selected pans and explains; tapping or holding picks it up', () => {
+  const r = rig();
+  r.session.addRoom('bedroom');
+  r.session.addRoom('kitchen');
+  const before = r.session.house;
+  const target = r.middle(r.room(0));
+  r.drag(target, plus(target, [30, 10]));
+  assert.equal(r.session.house, before);
+  assert.deepEqual(r.said, [WORDS.tapThenDrag]);
+  const moved = r.middle(r.room(0));
+  assert.ok(Math.abs(moved[0] - target[0]) > 10, 'the camera moved');
+
+  r.g.down(1, ...moved);
+  r.hold();
+  assert.deepEqual(r.session.state.sel, { roomId: r.room(0).id });
+  const to = plus(moved, cells(r, 0, 6));
+  r.g.move(1, ...to);
+  r.g.up(1, ...to);
+  assert.notEqual(r.session.house, before);
+  assert.equal(r.steps(), 3);
+});
+
+test('a second finger, a cancel or leaving the app mid-drag changes nothing and saves nothing', () => {
+  const r = rig();
+  r.session.addRoom('bedroom');
+  r.session.addRoom('kitchen');
+  const before = r.session.house;
+  const { writes } = r.storage;
+  const ends = [
+    () => { r.g.down(2, 20, 100); r.g.up(2, 20, 100); r.g.up(1, 100, 400); },
+    () => r.g.cancel(1),
+    () => { r.g.cancelAll(); r.session.flush(); },
+  ];
+  for (const end of ends) {
+    const p = r.middle(r.room(1));
+    r.swipe(p, plus(p, [-90, 120]));
+    assert.equal(r.session.state.dragging, 'room');
+    end();
+    assert.equal(r.session.state.dragging, null);
+    assert.equal(r.previews.at(-1), null);
+    assert.equal(r.session.house, before);
+  }
+  assert.equal(r.storage.writes, writes);
+  assert.equal(r.steps(), 2);
+});
+
+test('a button pressed during a drag drops the drag first', () => {
+  const r = rig();
+  r.session.addRoom('bedroom');
+  r.session.addRoom('kitchen');
+  const p = r.middle(r.room(1));
+  r.swipe(p, plus(p, [-90, 120]));
+  r.session.undo();
+  assert.equal(r.session.house.rooms.length, 1);
+  r.g.move(1, 10, 10);
+  r.g.up(1, 10, 10);
+  assert.equal(r.session.house.rooms.length, 1);
+  assert.equal(r.session.state.canRedo, true);
+});
+
+test('each handle moves its own side, in one undo step', () => {
+  for (const [side, dx, dz] of [['n', 0, -2], ['s', 0, 2], ['w', -2, 0], ['e', 2, 0]]) {
+    const r = rig();
+    r.session.addRoom('bedroom');
+    const old = r.room();
+    const from = [200, 300];
+    r.drag(from, plus(from, cells(r, dx, dz)), { handle: side });
+    const now = r.room();
+    assert.deepEqual([now.w, now.d], [old.w + Math.abs(dx), old.d + Math.abs(dz)], side);
+    assert.deepEqual([now.x, now.z], [old.x + Math.min(dx, 0), old.z + Math.min(dz, 0)], side);
+    assert.equal(r.steps(), 2);
+  }
+});
+
+test('a handle dragged far past the other side stops at the smallest size and keeps that side still', () => {
+  for (const [side, dx, dz] of [['n', 0, 30], ['s', 0, -30], ['w', 30, 0], ['e', -30, 0]]) {
+    const r = rig();
+    r.session.addRoom('living');
+    const old = r.room();
+    r.drag([160, 300], plus([160, 300], cells(r, dx, dz)), { handle: side });
+    const now = r.room();
+    const sideways = dx !== 0;
+    assert.equal(sideways ? now.w : now.d, 3);
+    assert.equal(sideways ? now.d : now.w, sideways ? old.d : old.w);
+    if (side === 'n') assert.equal(now.z + now.d, old.z + old.d);
+    if (side === 'w') assert.equal(now.x + now.w, old.x + old.w);
+    if (side === 's' || side === 'e') assert.deepEqual([now.x, now.z], [old.x, old.z]);
+  }
+});
+
+test('shrinking a furnished room stops where the furniture still fits', () => {
+  const r = rig();
+  r.session.addRoom('gameroom');
+  for (let i = 0; i < 4; i++) r.session.addItem('bed');
+  const count = r.session.house.items.length;
+  r.session.setTool('rooms');
+  r.tap(r.at(r.room().x + 0.1, r.room().z + r.room().d - 0.1));
+  r.drag([160, 300], plus([160, 300], cells(r, -9, 0)), { handle: 'e' });
+  assert.equal(r.session.house.items.length, count);
+  assert.ok(r.room().w >= 3);
+  r.drag([160, 300], plus([160, 300], cells(r, 0, -9)), { handle: 's' });
+  assert.equal(r.session.house.items.length, count);
+  assert.deepEqual(r.errors, []);
+});
+
+test('furniture drags straight away in the furniture tool, also into another room', () => {
+  const r = rig();
+  r.session.addRoom('bedroom');
+  r.session.addRoom('living');
+  r.session.addItem('lamp');
+  const [first, second] = r.session.house.rooms;
+  const lamp = () => r.session.house.items[0];
+  assert.equal(lamp().roomId, second.id, 'goes to the selected room');
+  r.tap(r.at(40, 40));
+  assert.equal(r.session.state.sel, null);
+  r.drag(r.item(), r.at(first.x + 1, first.z + 1));
+  assert.equal(lamp().roomId, first.id);
+  assert.deepEqual(r.session.state.sel, { itemId: lamp().id });
+  assert.equal(r.steps(), 4);
+  const before = r.session.house;
+  const floor = r.at(second.x + second.w - 0.5, second.z + 0.5);
+  r.drag(floor, plus(floor, [40, 40]));
+  assert.equal(r.session.house, before, 'rooms stay put in this tool');
+});
+
+test('turning and deleting are one step each, and undo brings things back', () => {
+  const r = rig();
+  r.session.addRoom('living');
+  r.session.addItem('lamp');
+  r.session.rotateSelected();
+  assert.equal(r.session.house.items[0].rot, 1);
+  r.session.removeSelected();
+  assert.equal(r.session.house.items.length, 0);
+  assert.equal(r.session.state.sel, null);
+  assert.equal(r.steps(), 4);
+  r.session.undo();
+  assert.equal(r.session.house.items[0].rot, 1);
+});
+
+test('a full room says so and adds no undo step', () => {
+  const r = rig();
+  r.session.addRoom('bedroom');
+  let n = 0;
+  while (!r.said.length) {
+    r.session.addItem('bed');
+    assert.ok(n++ < 50);
+  }
+  assert.deepEqual(r.said, [WORDS.full]);
+  assert.equal(r.steps(), 1 + r.session.house.items.length);
+});
+
+test('painting needs a colour, uses the chosen part, and repeats make no step', () => {
+  const r = rig();
+  r.session.addRoom('bedroom');
+  r.session.setTool('paint');
+  r.tap(r.middle(r.room()));
+  assert.deepEqual(r.said, [WORDS.pickColour]);
+  const colour = PAINTS.find((p) => p.id !== r.room().wall && p.id !== r.room().floor).id;
+  const old = r.room();
+  r.session.setPaint(colour);
+  r.tap(r.middle(r.room()));
+  assert.deepEqual([r.room().wall, r.room().floor], [colour, old.floor]);
+  r.tap(r.middle(r.room()));
+  r.session.setPart('floor');
+  r.tap(r.middle(r.room()));
+  assert.deepEqual([r.room().wall, r.room().floor], [colour, colour]);
+  assert.equal(r.steps(), 3);
+});
+
+test('with no rooms, furniture, paint and walking point to adding a room', () => {
+  const r = rig();
+  r.session.addItem('bed');
+  r.session.setTool('paint');
+  r.tap([100, 200]);
+  assert.equal(r.session.enterWalk(), false);
+  assert.deepEqual(r.said, [WORDS.roomFirst, WORDS.roomFirst, WORDS.roomFirst]);
+  assert.equal(r.session.state.mode, 'build');
+  assert.equal(r.session.state.tool, 'rooms');
+});
+
+test('walking starts in the selected room, moves, and returns to the same selection', () => {
+  const r = rig();
+  r.session.addRoom('bedroom');
+  r.session.addRoom('living');
+  const { sel } = r.session.state;
+  const living = r.room(1);
+  assert.equal(r.session.enterWalk(), true);
+  const w = r.session.walker;
+  assert.ok(w.x > living.x && w.x < living.x + living.w && w.z > living.z && w.z < living.z + living.d);
+  r.session.walk({ x: 0, y: 1 }, 0.1);
+  assert.notDeepEqual({ x: r.session.walker.x, z: r.session.walker.z }, { x: w.x, z: w.z });
+  r.session.look(100, 0);
+  assert.ok(r.session.walker.yaw !== w.yaw);
+  assert.equal(r.session.selectionRect(), null);
+  r.session.exitWalk();
+  assert.deepEqual(r.session.state.sel, sel);
+  assert.deepEqual(r.modes, ['build', 'walk', 'build']);
+  assert.equal(r.steps(), 2);
+});
+
+test('a failed save is told once, stays marked, and a later save clears it', () => {
+  const r = rig();
+  r.session.addRoom('bedroom');
+  r.storage.broken = true;
+  r.session.addItem('bed');
+  r.session.addItem('lamp');
+  assert.deepEqual(r.told, [WORDS.save.full]);
+  assert.equal(r.session.state.saveOk, false);
+  r.session.retrySave();
+  assert.equal(r.told.length, 2, 'asking again answers again');
+  r.storage.broken = false;
+  r.session.flush();
+  assert.equal(r.session.state.saveOk, true);
+  assert.equal(rig({ storage: r.storage }).session.house.items.length, 2);
+});
+
+test('flush writes nothing when everything is saved already', () => {
+  const r = rig();
+  r.session.addRoom('bedroom');
+  const { writes } = r.storage;
+  r.session.flush();
+  assert.equal(r.storage.writes, writes);
+});
+
+test('a damaged save is told, left alone until the first edit, and then kept as a copy', () => {
+  const storage = memory({ 'crea-live.house': '{oops' });
+  const r = rig({ storage });
+  assert.deepEqual(r.told, [WORDS.load.damaged]);
+  r.session.flush();
+  assert.equal(storage.data.get('crea-live.house'), '{oops');
+  r.session.addRoom('bedroom');
+  assert.equal(r.session.state.saveOk, true);
+  assert.ok([...storage.data.entries()].some(([k, v]) => k !== 'crea-live.house' && v === '{oops'));
+});
+
+test('a save from a newer version is told and stays untouched', () => {
+  const text = '{"version":999,"rooms":[]}';
+  const storage = memory({ 'crea-live.house': text });
+  const r = rig({ storage });
+  assert.deepEqual(r.told, [WORDS.load['newer-save']]);
+  r.session.addRoom('bedroom');
+  r.session.retrySave();
+  r.session.flush();
+  assert.deepEqual([...storage.data], [['crea-live.house', text]]);
+  assert.equal(r.session.state.saveOk, false);
+});
+
+test('storage that throws is told, not swallowed', () => {
+  const boom = () => { throw new Error('no'); };
+  const r = rig({ storage: { getItem: boom, setItem: boom } });
+  assert.deepEqual(r.told, [WORDS.load.unavailable]);
+  assert.equal(r.session.state.saveOk, false);
+  const odd = rig({ store: { load: boom, save: boom } });
+  odd.session.addRoom('bedroom');
+  assert.ok(odd.told.length >= 1);
+  assert.ok(odd.errors.length >= 1);
+  assert.equal(odd.session.state.saveOk, false);
+});
+
+test('every kind of furniture can be added to a fresh living room', () => {
+  for (const { kind } of ITEMS) {
+    const r = rig();
+    r.session.addRoom('living');
+    r.session.addItem(kind);
+    assert.equal(r.session.house.items[0]?.kind, kind);
+    assert.deepEqual(r.session.state.sel, { itemId: r.session.house.items[0].id });
+  }
+});
+
+test('in the room tool a second tap on furniture selects the furniture', () => {
+  const r = rig();
+  r.session.addRoom('living');
+  r.session.addItem('table');
+  r.session.setTool('rooms');
+  assert.equal(r.session.state.sel, null);
+  r.tap(r.item());
+  assert.deepEqual(r.session.state.sel, { roomId: r.room().id });
+  r.tap(r.item());
+  assert.deepEqual(r.session.state.sel, { itemId: r.session.house.items[0].id });
+  assert.equal(r.session.state.tool, 'stuff');
+});

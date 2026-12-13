@@ -1,0 +1,251 @@
+// Starts the app against a small stand-in for the page. Checks the wiring, not the looks.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHouseScene } from '../../src/view/scene.js';
+import { WORDS } from '../../src/ui/words.js';
+
+const WIDTH = 320;
+const HEIGHT = 568;
+let clock = 1000;
+
+class Node_ extends EventTarget {
+  constructor(tag) {
+    super();
+    Object.assign(this, { tag, children: [], dataset: {}, attrs: {}, hidden: false, disabled: false, textContent: '', className: '' });
+    this.style = {};
+    const on = new Set();
+    this.classes = on;
+    this.classList = {
+      add: (c) => on.add(c), remove: (c) => on.delete(c), toggle: (c, want) => (want ? on.add(c) : on.delete(c)),
+    };
+  }
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.children = nodes; }
+  setAttribute(k, v) { this.attrs[k] = v; if (k === 'hidden') this.hidden = true; }
+  getBoundingClientRect() {
+    const top = this.className === 'top';
+    return top ? { left: 8, top: 8, right: 312, bottom: 64 } : { left: 0, top: 0, right: WIDTH, bottom: HEIGHT - 72 };
+  }
+  setPointerCapture() {}
+  getContext() { return null; }
+  *all() { yield this; for (const c of this.children) yield* c.all(); }
+}
+
+const ids = { view: new Node_('canvas'), ui: new Node_('div') };
+const frames = [];
+const store = new Map();
+const win = new EventTarget();
+const doc = new EventTarget();
+Object.assign(doc, { hidden: false, body: new Node_('body'), getElementById: (id) => ids[id], createElement: (t) => new Node_(t) });
+Object.assign(globalThis, {
+  document: doc,
+  window: win,
+  Element: Node_,
+  innerWidth: WIDTH,
+  innerHeight: HEIGHT,
+  requestAnimationFrame: (fn) => frames.push(fn),
+  cancelAnimationFrame: () => { frames.length = 0; },
+  ResizeObserver: class { observe() {} },
+});
+win.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v); } };
+performance.now = () => clock;
+
+const { error } = console;
+console.error = () => {};
+const { startApp } = await import('../../src/ui/app.js');
+console.error = error;
+const broken = { mode: doc.body.dataset.mode, texts: [...ids.ui.all()].map((n) => n.textContent) };
+
+const nodes = () => [...ids.ui.all()];
+const labelled = (label) => nodes().find((n) => n.attrs['aria-label'] === label);
+const classed = (name) => nodes().find((n) => n.className.split(' ').includes(name));
+
+function fire(target, type, props = {}) {
+  const e = new Event(type, { cancelable: true });
+  for (const [k, v] of Object.entries(props)) Object.defineProperty(e, k, { value: v });
+  target.dispatchEvent(e);
+  return e;
+}
+const runFrames = (n = 1) => {
+  for (let i = 0; i < n && frames.length; i++) {
+    clock += 16;
+    for (const f of frames.splice(0)) f(clock);
+  }
+};
+function click(label) {
+  clock += 1000;
+  const b = labelled(label);
+  assert.ok(b, `no button "${label}"`);
+  assert.ok(!b.disabled, `"${label}" is disabled`);
+  fire(b, 'click');
+  clock += 1000;
+  runFrames();
+}
+const finger = (type, id, x, y, target = ids.view) => fire(target, type, { pointerId: id, clientX: x, clientY: y, pointerType: 'touch', button: 0 });
+
+test('without WebGL there is a message instead of a blank page', () => {
+  assert.equal(broken.mode, 'broken');
+  assert.ok(broken.texts.includes(WORDS.no3d));
+});
+
+const scene = createHouseScene();
+scene.setSize(WIDTH, HEIGHT - 72);
+const walkers = [];
+const view = { ...scene, resize() {}, render() {}, setWalker(w) { walkers.push(w); scene.setWalker(w); } };
+ids.ui.replaceChildren();
+startApp(view);
+runFrames();
+const saved = () => JSON.parse(store.get('crea-live.house'));
+const middle = () => {
+  const r = saved().rooms[0];
+  return view.toScreen(r.x + r.w / 2, r.z + r.d / 2);
+};
+
+test('the page ignores browser zoom, menus, selection and scrolling', () => {
+  for (const type of ['gesturestart', 'gesturechange', 'gestureend', 'contextmenu', 'selectstart', 'dblclick']) {
+    assert.ok(fire(doc, type).defaultPrevented, type);
+  }
+  const card = new Node_('div');
+  card.closest = (s) => s === '.scroll';
+  const ground = new Node_('div');
+  ground.closest = () => null;
+  assert.ok(fire(doc, 'touchmove', { target: ground, touches: [1] }).defaultPrevented);
+  assert.ok(!fire(doc, 'touchmove', { target: card, touches: [1] }).defaultPrevented, 'cards scroll');
+  assert.ok(fire(doc, 'touchmove', { target: card, touches: [1, 2] }).defaultPrevented, 'but do not zoom');
+  assert.ok(fire(ids.view, 'touchstart').defaultPrevented);
+});
+
+test('walking with no rooms offers the room cards', () => {
+  click('Walk in my house');
+  assert.equal(doc.body.dataset.mode, 'build');
+  assert.equal(classed('sheet').hidden, false);
+  assert.equal(classed('toast').textContent, WORDS.roomFirst);
+});
+
+test('a card adds a room, with its buttons around it, and saves it', () => {
+  click('Bedroom');
+  assert.equal(classed('sheet').hidden, true);
+  assert.equal(saved().rooms.length, 1);
+  assert.equal(classed('start').hidden, true);
+  for (const b of ['Delete', 'Stretch the top side', 'Stretch the left side']) assert.equal(labelled(b).hidden, false, b);
+  assert.equal(labelled('Turn').hidden, true);
+});
+
+test('a handle resizes through the same gestures as the canvas', () => {
+  const { w } = saved().rooms[0];
+  const cell = view.toScreen(1, 0).x - view.toScreen(0, 0).x;
+  clock += 1000;
+  finger('pointerdown', 5, 200, 300, labelled('Stretch the right side'));
+  finger('pointermove', 5, 200 + cell * 2, 300);
+  finger('pointerup', 5, 200 + cell * 2, 300);
+  finger('lostpointercapture', 5, 0, 0);
+  assert.equal(saved().rooms[0].w, w + 2);
+  click('Undo');
+  assert.equal(saved().rooms[0].w, w);
+});
+
+test('turning the phone, hiding the page or a lost finger ends a drag without an edit', async () => {
+  const ends = [
+    () => fire(win, 'orientationchange'),
+    () => fire(win, 'blur'),
+    () => fire(win, 'resize'),
+    () => fire(win, 'pagehide'),
+    () => { doc.hidden = true; fire(doc, 'visibilitychange'); doc.hidden = false; fire(doc, 'visibilitychange'); },
+    () => { fire(win, 'touchend', { touches: [] }); return new Promise((done) => { setTimeout(done, 80); }); },
+    () => finger('pointercancel', 1, 0, 0),
+    () => finger('lostpointercapture', 1, 0, 0),
+  ];
+  for (const end of ends) {
+    clock += 1000;
+    const before = store.get('crea-live.house');
+    const p = middle();
+    finger('pointerdown', 1, p.x, p.y);
+    finger('pointermove', 1, p.x + 90, p.y + 90);
+    runFrames();
+    assert.equal(labelled('Delete').hidden, true, 'a drag is going on');
+    await end();
+    finger('pointermove', 1, p.x + 120, p.y + 120);
+    finger('pointerup', 1, p.x + 120, p.y + 120);
+    assert.equal(store.get('crea-live.house'), before);
+  }
+});
+
+test('walking: two fingers at once, then every finger lost stops the walker', () => {
+  click('Walk in my house');
+  assert.equal(doc.body.dataset.mode, 'walk');
+  finger('pointerdown', 1, 60, 480);
+  finger('pointerdown', 2, 250, 300);
+  finger('pointermove', 1, 60, 420);
+  finger('pointermove', 2, 240, 300);
+  runFrames(10);
+  assert.ok(walkers.at(-1).yaw !== walkers[0].yaw);
+  assert.ok(walkers.at(-1).x !== walkers[0].x || walkers.at(-1).z !== walkers[0].z);
+  assert.ok(classed('stick').classes.has('on'));
+  fire(win, 'blur');
+  assert.ok(!classed('stick').classes.has('on'));
+  runFrames(3);
+  const count = walkers.length;
+  runFrames(5);
+  assert.equal(walkers.length, count);
+  assert.equal(frames.length, 0, 'no frames while standing still');
+});
+
+test('a double tap on the way out does not press what appears under the finger', () => {
+  const before = store.get('crea-live.house');
+  click('Back to building');
+  assert.equal(doc.body.dataset.mode, 'build');
+  clock -= 1000;
+  fire(labelled('Undo'), 'click');
+  assert.equal(store.get('crea-live.house'), before);
+});
+
+test('furniture can be added, turned and deleted from the buttons', () => {
+  click('Furniture');
+  click('Add furniture');
+  click('Lamp');
+  assert.equal(saved().items.length, 1);
+  click('Turn');
+  assert.equal(saved().items[0].rot, 1);
+  click('Delete');
+  assert.equal(saved().items.length, 0);
+});
+
+test('a tap still counts when the browser reports the touch end before the pointer up', () => {
+  click('Rooms');
+  clock += 1000;
+  finger('pointerdown', 1, 10, 70);
+  finger('pointerup', 1, 10, 70);
+  runFrames();
+  assert.equal(labelled('Delete').hidden, true, 'nothing is selected');
+  const p = middle();
+  finger('pointerdown', 1, p.x, p.y);
+  fire(win, 'touchend', { touches: [] });
+  finger('pointerup', 1, p.x, p.y);
+  runFrames();
+  assert.equal(labelled('Delete').hidden, false);
+});
+
+test('painting: pick a colour, choose the floor, tap the room', () => {
+  click('Paint');
+  click('Red');
+  click('Paint floor');
+  const p = middle();
+  finger('pointerdown', 1, p.x, p.y);
+  finger('pointerup', 1, p.x, p.y);
+  assert.equal(saved().rooms[0].floor, 'red');
+});
+
+test('when storage fails a message and a warning button appear, and retrying clears it', () => {
+  const { setItem } = win.localStorage;
+  win.localStorage.setItem = () => { throw new Error('no'); };
+  click('Undo');
+  assert.equal(classed('note').hidden, false);
+  assert.equal(classed('note-text').textContent, WORDS.save.unavailable);
+  const warn = classed('warn');
+  assert.equal(warn.hidden, false);
+  win.localStorage.setItem = setItem;
+  clock += 1000;
+  fire(win, 'pagehide');
+  assert.equal(warn.hidden, true);
+  assert.notEqual(saved().rooms[0].floor, 'red');
+});
