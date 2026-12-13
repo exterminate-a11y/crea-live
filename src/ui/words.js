@@ -10,6 +10,11 @@ export const WORDS = {
   apart: 'No door! Move the rooms together.',
   oops: 'Oops! Try that again.',
   saved: 'Saved!',
+  // The house is open in two tabs. The first is for a tab with changes it could not save.
+  twoTabs: {
+    changed: 'Crea-live is open twice, and your house was changed there too. I will keep a copy of that one.',
+    other: 'Crea-live is open twice. This is the newer house. I kept a copy of the old one.',
+  },
   save: {
     full: 'There is no space to save! New changes will be lost when you close Crea-live.',
     unavailable: 'I can’t save here! Your house will be gone when you close Crea-live.',

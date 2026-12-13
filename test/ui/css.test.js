@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { BUTTON } from '../../src/ui/overlay.js';
 
 const source = readFileSync(new URL('../../css/app.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 const CLOSE = { '(': ')', '[': ']', '{': '}' };
@@ -64,6 +65,13 @@ test('declarations are complete', () => {
     }
   };
   visit(parse(source));
+});
+
+test('buttons are 56 px, in the stylesheet and where the floating ones are placed', () => {
+  const body = (name) => parse(source).filter((rule) => rule.name === name).map((rule) => rule.body).join(';');
+  assert.equal(BUTTON, 56);
+  assert.deepEqual(source.match(/--btn:[^;]*/g), ['--btn: 56px']);
+  for (const size of ['min-width', 'min-height']) assert.match(body('.btn'), new RegExp(`${size}: var\\(--btn\\);`));
 });
 
 test('the joystick has a size, and phones held sideways get the bar on the right', () => {

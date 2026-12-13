@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs';
 import { createHouseScene } from '../../src/view/scene.js';
 import { WORDS } from '../../src/ui/words.js';
 import { GROUPS, ITEMS, PAINTS, PATTERNS } from '../../src/model/catalog.js';
+import { addRoom, removeRoom } from '../../src/model/house.js';
+import { fromJSON, toJSON } from '../../src/model/save.js';
 
 const WIDTH = 320;
 const HEIGHT = 568;
@@ -469,4 +471,75 @@ test('frames keep coming for pets while the walker stands still, and stop when t
   assert.equal(pets.at(-1), null);
   runFrames(5);
   assert.equal(frames.length, 0);
+});
+
+test('a house that another tab has saved comes in when the page is shown again, or at once while it is in sight', () => {
+  const show = (on) => { doc.hidden = !on; fire(doc, 'visibilitychange'); };
+  const ways = {
+    'shown again': () => { show(false); return () => show(true); },
+    'brought back by the browser': () => { fire(win, 'pagehide'); return () => fire(win, 'pageshow', { persisted: true }); },
+    'in sight': () => () => fire(win, 'storage'),
+    'hidden, then shown': () => { show(false); return () => { fire(win, 'storage'); assert.equal(labelled('Undo').disabled, false, 'not yet'); show(true); }; },
+  };
+  for (const [name, leave] of Object.entries(ways)) {
+    click('Rooms');
+    click('Add a room');
+    click('Kitchen');
+    const back = leave();
+    const theirs = addRoom(fromJSON(store.get('crea-live.house')), 'living').house;
+    store.set('crea-live.house', toJSON(theirs));
+    assert.equal(labelled('Undo').disabled, false);
+    back();
+    runFrames();
+    assert.equal(labelled('Undo').disabled, true, `${name}: a new history`);
+    assert.equal(labelled('Delete').hidden, true);
+    click('Rooms');
+    click('Add a room');
+    click('Bathroom');
+    assert.equal(saved().rooms.length, theirs.rooms.length + 1, name);
+  }
+});
+
+test('a finger on the glass and open cards do no harm when another tab saves', () => {
+  const elsewhere = (change) => {
+    store.set('crea-live.house', toJSON(change(fromJSON(store.get('crea-live.house')))));
+    fire(win, 'storage');
+    return store.get('crea-live.house');
+  };
+  click('Rooms');
+  const [{ id }] = saved().rooms;
+  clock += 1000;
+  const p = middle();
+  finger('pointerdown', 1, p.x, p.y); // this tap never ends on the room that goes
+  let now = elsewhere((house) => removeRoom(house, id));
+  finger('pointerup', 1, p.x, p.y);
+  runFrames();
+  assert.equal(labelled('Delete').hidden, true);
+  assert.equal(store.get('crea-live.house'), now);
+
+  click('Furniture');
+  click('Add furniture');
+  assert.equal(classed('sheet').hidden, false);
+  now = elsewhere((house) => house.rooms.reduce((left, room) => removeRoom(left, room.id), house));
+  assert.equal(classed('sheet').hidden, true, 'there is no room for the cards any more');
+  runFrames();
+  assert.equal(store.get('crea-live.house'), now);
+  assert.equal(classed('start').hidden, false);
+});
+
+test('a save in another tab does not stop the walker', () => {
+  click('Rooms');
+  click('Add a room');
+  click('Bedroom');
+  click('Walk in my house');
+  finger('pointerdown', 1, 60, 480);
+  finger('pointermove', 1, 60, 420);
+  store.set('crea-live.house', toJSON(addRoom(fromJSON(store.get('crea-live.house')), 'living').house));
+  fire(win, 'storage');
+  assert.ok(classed('stick').classes.has('on'));
+  finger('pointerup', 1, 60, 420);
+  assert.equal(labelled('Undo').disabled, false);
+  click('Back to building');
+  assert.equal(labelled('Undo').disabled, true);
+  assert.equal(saved().rooms.length, 2);
 });

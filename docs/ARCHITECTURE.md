@@ -23,7 +23,7 @@ Rooms never overlap. Walls and doorways are derived, never stored.
 
 Version 1 had no patterns; its rooms become `'plain'`. A save made by any released version keeps opening.
 
-Houses are treated as immutable: every edit returns a new house, which makes undo a list of houses.
+Houses are treated as immutable: an edit returns a new house, or the same one when nothing changes, which makes undo a list of houses.
 
 ## Model API
 
@@ -71,12 +71,17 @@ The clear zone is the door's width and one cell deep on each side. Items are not
 `save.js`: `toJSON(house)` -> string; `fromJSON(text)` -> house, migrating old versions; throws `ModelError` on damaged data
 
 `store.js`: `createStore(storage)` over a localStorage-like object: `load()` -> `{ house, problem }`, `save(house)` -> `{ ok, problem }`. A damaged save is copied to a backup key before anything is written over it.
+- `news()` -> what another tab has stored since this store last read or wrote, in the form `load()` gives it, or null. It only looks; `load()` takes it over
+- `setAside(house)` -> `{ ok, problem }`: copies a house to a backup key
+- Saving over a version of the same house that this store has not loaded first copies that version to a key of its own. There is one such key, so only the last version written over this way is kept, and the 100 backup keys are not used up. When the copy does not fit, nothing is saved
+
+The app has one house. With two tabs open, the version stored last counts: a tab takes it over when it is shown again and when another tab saves, after a walk if one is going on. That starts a new undo history and drops the selection and a drag. If it is a house with another id, the one on the screen is set aside first. A tab with changes it could not save keeps its own house and says so. When the stored house is gone or damaged, the tab keeps its house and stores it again at the next edit or when it is left; one from a newer app stays untouched.
 
 ## View API
 
-`src/view/view.js`: `createView(canvas)` ->
+`src/view/view.js`: `createView(canvas)` -> the functions below. A value they cannot use throws a `ViewError` with code `BAD_INPUT` and leaves the view as it was. Only null and undefined count as not given, for what is marked `?` or `| null`. An id that is not in the house is an error only for `frameRoom`.
 - `setHouse(house)`; `setSelection({ roomId?, itemId? } | null)`
-- `setMode('build' | 'walk')`; `setWalker({ x, z, yaw, pitch })`
+- `setMode('build' | 'walk')`; `setWalker({ x, z, yaw, pitch? })`
 - `preview({ roomId | itemId, x, z, ok } | null)`: world position of something being dragged
 - `pick(clientX, clientY)` -> `{ itemId?, roomId?, x, z }` in world cells (build mode); an item comes with its `roomId`
 - `panBy(dx, dy)`, `zoomBy(factor, clientX, clientY)`, `frameHouse()`; `toScreen(x, z)` -> `{ x, y }`
@@ -84,7 +89,7 @@ The clear zone is the door's width and one cell deep on each side. Items are not
 - `buildScale()` -> CSS pixels per cell in build mode
 - `setTime('day' | 'night')`: at night `glow` items light up their surroundings; only walk mode changes
 - `setPets([{ itemId, x, z, yaw, moving }] | null)`: where pets are in walk mode; null puts them at their item's spot
-- `setBusy(boolean)`: while true a picture is drawn every frame, so slow drawing is noticed during a drag too. Steady frames of 41 to 500 ms lower the pixel ratio within about two seconds
+- `setBusy(boolean)`: while true a picture is drawn every frame, so slow drawing is noticed during a drag too. Steady frames of 41 to 500 ms lower the pixel ratio within 2.5 seconds, or within 4 when there were quick frames just before
 - `resize()`, `render()`
 
 Build mode looks down on the house without a ceiling. Walk mode is first person at eye height 1.5 with a ceiling.

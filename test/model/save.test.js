@@ -109,10 +109,6 @@ test('the store opens a save from the first version, and only writes when asked 
   assert.deepEqual(writes, [KEY], 'a healthy old save needs no backup');
   assert.deepEqual(createStore(storage).load(), { house: painted, problem: null });
 
-  // Saving the same house without loading it first does not need a backup either.
-  const unread = memory({ [KEY]: released });
-  assert.equal(createStore(unread).save(painted).ok, true);
-  assert.deepEqual([...unread.data.keys()], [KEY]);
 });
 
 test('every house the first version could write opens unchanged', () => {
@@ -190,6 +186,7 @@ test('history undoes and redoes 100 steps and forgets redo after a new step', ()
 
 const KEY = 'crea-live.house';
 const BACKUP = 'crea-live.backup';
+const OTHER_TAB = 'crea-live.backup.other-tab';
 function memory(entries = {}) {
   const data = new Map(Object.entries(entries));
   return {
@@ -239,6 +236,73 @@ test('older backups stay, and the same damage is kept once', () => {
   storage.data.set(KEY, 'b');
   store.save(one);
   assert.equal(storage.data.size, 3);
+});
+
+test('news is what another tab has stored, and looking at it changes nothing', () => {
+  const storage = memory();
+  const [a, b] = [createStore(storage), createStore(storage)];
+  assert.deepEqual([a.load(), b.load()], [{ house: null, problem: null }, { house: null, problem: null }]);
+  assert.equal(a.news(), null);
+  a.save(one);
+  assert.equal(a.news(), null, 'its own save is not news');
+  assert.deepEqual(b.news(), { house: one, problem: null });
+  assert.deepEqual(b.news(), { house: one, problem: null }, 'until it is loaded');
+  b.load();
+  assert.equal(b.news(), null);
+  for (const [text, problem] of [['{oops', 'damaged'], [JSON.stringify({ ...two, version: 9 }), 'newer-save']]) {
+    storage.data.set(KEY, text);
+    assert.deepEqual(a.news(), { house: null, problem });
+    a.load();
+    assert.equal(a.news(), null, 'the same trouble is not news again');
+  }
+  storage.data.delete(KEY);
+  assert.deepEqual(a.news(), { house: null, problem: null });
+  storage.getItem = () => { throw new Error('denied'); };
+  assert.equal(a.news(), null);
+});
+
+test('an unseen version of the same house is kept before a save, only the last one, and a seen one is not', () => {
+  const storage = memory();
+  const [a, b] = [createStore(storage), createStore(storage)];
+  a.save(one);
+  b.load();
+  let house = one;
+  let unseen = null;
+  for (let n = 0; n < 250; n++) {
+    house = paintRoom(house, house.rooms[0].id, { wall: PAINTS[n % 2].id });
+    unseen = toJSON(house);
+    b.save(house);
+    b.news();
+    assert.equal(a.news().house.id, one.id, 'looking does not make it seen');
+    assert.deepEqual(a.save(one), { ok: true, problem: null }, `time ${n + 1}`);
+    assert.equal(storage.data.get(OTHER_TAB), unseen);
+    b.load();
+  }
+  assert.deepEqual([...storage.data.keys()], [KEY, OTHER_TAB]);
+  b.save(house);
+  a.load();
+  storage.data.delete(OTHER_TAB);
+  assert.equal(a.save(one).ok, true);
+  assert.deepEqual([...storage.data.keys()], [KEY]);
+});
+
+test('when an unseen version of the same house cannot be kept, it is not written over', () => {
+  const storage = memory({ [KEY]: toJSON(one) });
+  const write = storage.setItem;
+  storage.setItem = (key, value) => (key === KEY ? write(key, value) : quota());
+  const other = paintRoom(one, one.rooms[0].id, { wall: 'red', floor: 'red' });
+  assert.deepEqual(createStore(storage).save(other), { ok: false, problem: 'full' });
+  assert.deepEqual([...storage.data], [[KEY, toJSON(one)]]);
+});
+
+test('a house can be set aside, once, without touching the save', () => {
+  const storage = memory({ [KEY]: toJSON(one), [BACKUP]: 'a' });
+  const store = createStore(storage);
+  assert.deepEqual(store.setAside(two), { ok: true, problem: null });
+  assert.deepEqual(store.setAside(two), { ok: true, problem: null });
+  assert.deepEqual([...storage.data], [[KEY, toJSON(one)], [BACKUP, 'a'], [`${BACKUP}.2`, toJSON(two)]]);
+  storage.setItem = quota;
+  assert.deepEqual(store.setAside(one), { ok: false, problem: 'full' });
 });
 
 test('starting a new house after a normal load makes no backup', () => {

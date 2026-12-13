@@ -193,11 +193,11 @@ test('while busy every frame is drawn, and none once it ends', (t) => {
   assert.equal(queue.length, 0);
 });
 
-test('while busy, steady slow frames make the picture coarser within two seconds, one step at a time', (t) => {
-  for (const took of [41, 45, 60, 90, 150, 250, 400, 500]) {
+test('while busy, steady frames of 41 to 500 ms make the picture coarser within 2.5 seconds, one step at a time', (t) => {
+  for (let took = 41; took <= 500; took++) {
     const { view, log, frames, wait } = play(t);
     view.setBusy(true);
-    assert.ok(wait(took) <= 2000 + took, `${took} ms`); // the first frame only starts the clock
+    assert.ok(wait(took) <= 2500, `${took} ms`); // the first frame only starts the clock
     assert.deepEqual(log.ratios, [2, 1.5]);
     assert.ok(wait(took) <= 2000, `${took} ms, second step`);
     assert.deepEqual(log.ratios, [2, 1.5, 1]);
@@ -214,14 +214,18 @@ test('while busy, frames of a second and more count too, after four of them', (t
   }
 });
 
-test('while busy, frames that turn slow are noticed within three seconds', (t) => {
-  for (const took of [50, 100, 300]) for (const quick of [100, 500, 900, 990, 5000]) {
+test('while busy, frames of 41 to 500 ms that come after quick ones are noticed within four seconds', (t) => {
+  let longest = 0;
+  for (let took = 41; took <= 500; took += 7) for (const quick of [8, 16, 33]) for (const ms of [1, 4 * quick, 500, 990, 1500]) {
     const { view, log, frames, wait } = play(t);
     view.setBusy(true);
-    frames(steady(16, quick));
+    frames(steady(quick, ms));
     assert.deepEqual(log.ratios, [2]);
-    assert.ok(wait(took) <= 3000, `${took} ms after ${quick} ms`);
+    const waited = wait(took);
+    assert.ok(waited <= 4000, `${took} ms after ${ms} ms of ${quick}`);
+    longest = Math.max(longest, waited);
   }
+  assert.ok(longest > 3500, `the slowest cases are among these: ${longest}`);
 });
 
 test('while busy, quick frames, 30 a second and hiccups leave the picture alone', (t) => {

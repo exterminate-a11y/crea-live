@@ -416,7 +416,10 @@ export function startApp(view) {
     frame(0);
   }
 
-  session = createSession({ view, store: createStore(storage()), clearArea, onChange: refresh, say: sayInView, tell });
+  session = createSession({
+    view, store: createStore(storage()), clearArea, onChange: refresh, say: sayInView, tell,
+    letGo: () => { letGo(); closeSheet(); },
+  });
   refresh();
   view.resize();
   session.start();
@@ -428,10 +431,17 @@ export function startApp(view) {
   window.addEventListener('pagehide', leave);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) leave();
-    else loop.wake();
+    else comeBack();
   });
-  window.addEventListener('pageshow', () => loop.wake());
+  window.addEventListener('pageshow', comeBack); // also when the browser brings back a page it had put away
+  // Another tab has saved. A hidden page waits until it is shown.
+  window.addEventListener('storage', () => { if (!document.hidden) session.catchUp(); });
   canvas.addEventListener('webglcontextrestored', () => resized());
+
+  function comeBack() {
+    session.catchUp();
+    loop.wake();
+  }
 
   function leave() {
     letGo();

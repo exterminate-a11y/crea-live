@@ -16,3 +16,29 @@ export function finite(value, name) {
   }
   return value;
 }
+
+/** Runs `read`, which takes values out of an argument; anything that goes wrong there is bad input. */
+export function reading(what, read) {
+  try {
+    return read();
+  } catch (cause) {
+    if (cause instanceof ViewError) throw cause;
+    throw new ViewError('BAD_INPUT', `${what} could not be read`, { cause });
+  }
+}
+
+/** The fields of an object, for a function that needs one. */
+export function fieldsOf(value, what) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new ViewError('BAD_INPUT', `${what} needs an object`);
+  return value;
+}
+
+/** An id, or undefined when it is not given. */
+export function idOrNone(value, name) {
+  if (value == null) return undefined;
+  if (typeof value !== 'string' || value === '') throw new ViewError('BAD_INPUT', `${name} must be text`);
+  return value;
+}
+
+/** A value as it can be put in a message; only text is repeated. */
+export const named = (value) => (typeof value === 'string' ? `"${value}"` : `of type ${typeof value}`);

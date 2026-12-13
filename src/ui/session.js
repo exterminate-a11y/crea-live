@@ -34,10 +34,11 @@ const byId = (list, id) => list.find((x) => x.id === id);
  * @param {(text: string) => void} [o.say] show a passing message
  * @param {(text: string) => void} [o.tell] show a message that waits to be dismissed
  * @param {(error: unknown) => void} [o.report] record an unexpected error
+ * @param {() => void} [o.letGo] end every touch; called before a house from another tab comes in
  */
 export function createSession({
   view, store, clearArea,
-  onChange = () => {}, say = () => {}, tell = say, report = (e) => console.error(e),
+  onChange = () => {}, say = () => {}, tell = say, report = (e) => console.error(e), letGo = () => {},
 }) {
   let mode = 'build';
   let tool = 'rooms'; // rooms | stuff | paint
@@ -52,12 +53,14 @@ export function createSession({
   let pets = null; // state for stepPets while walking, when the house has pets
   let time = 'day'; // day | night
   let unsaved = false;
+  let lost = false; // the stored copy of the house on the screen is gone or broken
+  let warned = false; // the player knows that another tab changed the house too
   let saveOk = true;
   let frozen = false; // true: leave the stored house alone
   const hints = new Map();
 
   const loaded = loadHouse();
-  const history = createHistory(loaded ?? model.createHouse());
+  let history = createHistory(loaded ?? model.createHouse());
   const house = () => history.current;
 
   // --- saving ---
@@ -90,7 +93,7 @@ export function createSession({
       report(e);
       result = { ok: false, problem: 'unavailable' };
     }
-    if (result.ok) unsaved = false;
+    if (result.ok) unsaved = lost = warned = false;
     else if (saveOk) tell(WORDS.save[result.problem] ?? WORDS.save.unavailable);
     saveOk = result.ok;
     return result.ok;
@@ -107,6 +110,55 @@ export function createSession({
     } else if (ok) say(WORDS.saved);
     onChange();
     return ok;
+  }
+
+  /**
+   * Takes over the house when another tab has stored a later one. To be called when this tab is shown again
+   * and when another tab saves.
+   */
+  function catchUp() {
+    try {
+      const news = store.news();
+      if (news) takeIn(news);
+    } catch (e) {
+      report(e);
+    }
+  }
+
+  function takeIn({ house: stored, problem }) {
+    if (problem === 'newer-save') {
+      if (frozen) return;
+      frozen = true;
+      saveOk = false;
+      tell(WORDS.load['newer-save']);
+      onChange();
+      return;
+    }
+    if (mode !== 'build') return; // the house has to stay as it is during a walk; exitWalk looks again
+    const now = house();
+    if (!stored) {
+      lost = now.rooms.length > 0;
+      return;
+    }
+    const other = stored.id !== now.id && now.rooms.length > 0;
+    // What is only on the screen stays there. The store keeps a copy of the other one if it is saved after all.
+    if (unsaved || (other && !store.setAside(now).ok)) {
+      if (!warned && !frozen) tell(WORDS.twoTabs.changed);
+      warned = true;
+      return;
+    }
+    const { house: next } = store.load();
+    if (!next) return;
+    letGo();
+    dragCancel();
+    // A new history: undo would put the house from before back over the work from the other tab.
+    history = createHistory(next);
+    sel = null;
+    lost = warned = frozen = false;
+    saveOk = true;
+    show();
+    showAll();
+    if (other) tell(WORDS.twoTabs.other);
   }
 
   // --- drawing ---
@@ -512,6 +564,7 @@ export function createSession({
     view.setMode('build');
     view.setPets(null);
     showSelection();
+    catchUp();
   }
 
   function look(dx, dy) {
@@ -548,9 +601,9 @@ export function createSession({
     setPaint(id) { paintId = id; onChange(); },
     setPattern(id) { patternId = id; onChange(); },
     setPart(p) { part = p; onChange(); },
-    enterWalk, exitWalk, look, walk, movePets, toggleTime, retrySave, targetRoom, reframe,
-    /** Saves edits that have not reached the store yet. */
-    flush() { if (unsaved) { save(); onChange(); } },
+    enterWalk, exitWalk, look, walk, movePets, toggleTime, retrySave, catchUp, targetRoom, reframe,
+    /** Saves what is not in the store, or not any more. */
+    flush() { if (unsaved || lost) { save(); onChange(); } },
     /** Screen rectangle of the selected thing while its buttons may show, else null. */
     selectionRect() {
       if (mode !== 'build' || !sel || (drag && drag.kind !== 'size')) return null;

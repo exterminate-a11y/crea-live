@@ -6,7 +6,7 @@ const TILT = (62 * Math.PI) / 180; // angle above the ground
 export const SIN = Math.sin(TILT);
 export const COS = Math.cos(TILT);
 
-export const MAX_SCALE = 120; // pixels per cell
+const MAX_SCALE = 120; // pixels per cell
 export const EYE = 1.5; // how high the walker's eyes are
 const FRAME_SCALE = 64; // a single small room should not fill the screen
 const EMPTY = { x0: -6, z0: -6, x1: 6, z1: 6 };
@@ -16,7 +16,7 @@ export function createBuildCamera() {
   return { x: 0, z: 0, scale: 32, width: 0, height: 0 };
 }
 
-export function boundsOf(rooms) {
+function boundsOf(rooms) {
   if (!rooms.length) return EMPTY;
   return {
     x0: Math.min(...rooms.map((r) => r.x)), z0: Math.min(...rooms.map((r) => r.z)),

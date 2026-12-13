@@ -255,7 +255,8 @@ function withRoom(base, room, items) {
 /**
  * Adds an item at the free spot nearest to x, z, measured from the room's top-left corner; one that is
  * not given is the middle. A standing item without both goes near the middle too, but leaves floor free
- * for more furniture, see `roomySpot`. An item is turned when it only fits that way.
+ * for more furniture, see `roomySpot`; it may be turned for that. Other items are turned only when there is
+ * no free spot for them unturned.
  * `id` is null when the room is full or too small.
  */
 export function addItem(house, kind, roomId, x, z) {

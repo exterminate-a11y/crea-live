@@ -8,7 +8,7 @@
 // The canvas must get its size from CSS. The view follows size changes by itself where the browser
 // has ResizeObserver; resize() does the same on request.
 import { WebGLRenderer } from '../../vendor/three/three.module.js';
-import { ViewError } from './errors.js';
+import { finite, reading, ViewError } from './errors.js';
 import { createHouseScene } from './scene.js';
 
 const MAX_PIXEL_RATIO = 2;
@@ -22,7 +22,7 @@ const BUSY_MS = 1000; // the same while busy, as time, so that slow frames do no
 // Throws a ViewError with code 'NO_WEBGL' when 3D cannot start.
 // `makeRenderer` is for tests, which have no WebGL.
 export function createView(canvas, makeRenderer = (options) => new WebGLRenderer(options)) {
-  if (typeof canvas?.getBoundingClientRect !== 'function') throw new ViewError('BAD_INPUT', 'createView needs a canvas');
+  if (reading('The canvas', () => typeof canvas?.getBoundingClientRect) !== 'function') throw new ViewError('BAD_INPUT', 'createView needs a canvas');
   let renderer;
   try {
     renderer = makeRenderer({ canvas, antialias: true, alpha: false, stencil: false });
@@ -144,7 +144,10 @@ export function createView(canvas, makeRenderer = (options) => new WebGLRenderer
   resize();
   if (typeof ResizeObserver === 'function') new ResizeObserver(resize).observe(canvas);
 
+  // Checks before it subtracts, which would make numbers of null, '' and the like.
   const local = (clientX, clientY) => {
+    finite(clientX, 'x');
+    finite(clientY, 'y');
     const box = canvas.getBoundingClientRect();
     return [clientX - box.left, clientY - box.top];
   };

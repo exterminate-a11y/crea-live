@@ -115,7 +115,7 @@ test('every export rejects bad arguments with a ModelError', async () => {
 test('history and store methods reject bad houses', () => {
   sweep('push', (next) => createHistory(good).push(next), [house]);
   const storage = { data: null, getItem() { return this.data; }, setItem(key, value) { this.data = value; } };
-  sweep('save', (next) => createStore(storage).save(next), [house]);
+  for (const name of ['save', 'setAside']) sweep(name, (next) => createStore(storage)[name](next), [house]);
 });
 
 test('every option rejects bad values, and null or undefined means not given', async () => {
