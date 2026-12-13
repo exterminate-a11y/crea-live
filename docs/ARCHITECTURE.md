@@ -1,0 +1,78 @@
+# Architecture
+
+Three layers. Imports only go downwards: `ui` -> `view` -> `model`.
+
+- `src/model/` plain data and pure rules. No DOM, no three.js. Runs in Node.
+- `src/view/` draws a house with three.js. Never changes the house.
+- `src/ui/` touch controls. Changes the house only through model functions.
+
+Plain ES modules, no build step. The only library is `vendor/three/`.
+
+## House data (version 1)
+
+Distances are grid cells. `x` runs right, `z` runs down the screen in build mode, `y` is up.
+
+```
+house = { version: 1, id, name, nextId, rooms: [room], items: [item] }
+room  = { id, type, x, z, w, d, wall, floor }     x, z = top-left corner; integers; w, d from 3 to 12
+item  = { id, kind, roomId, x, z, rot }           x, z = centre, relative to the room corner, steps of 0.5; rot 0..3 quarter turns
+```
+
+Items are stored relative to their room, so moving a room carries its furniture.
+Rooms never overlap. Walls and doorways are derived, never stored.
+
+Houses are treated as immutable: every edit returns a new house, which makes undo a list of houses.
+
+## Model API
+
+`catalog.js`
+- `ROOM_TYPES`: `[{ id, label, icon, w, d, wall, floor }]` default size and paint
+- `ITEMS`: `[{ kind, label, icon, w, d, h, solid }]` footprint at rot 0, height
+- `PAINTS`: `[{ id, label, color }]` color is a `#rrggbb` string
+- `roomType(id)`, `itemKind(kind)`, `paint(id)`: lookup; throw `ModelError` when unknown
+
+`house.js` (edits throw `ModelError` with a `code` on invalid input)
+- `createHouse({ id, name })`
+- `addRoom(house, type, near?)` -> `{ house, id }`; picks a free spot joined to the house
+- `snapRoom(house, id, x, z)` -> `{ x, z }`; nearest legal spot for a dragged room, pulled to touch a neighbour when close
+- `moveRoom(house, id, x, z)`, `resizeRoom(house, id, { x, z, w, d })`, `removeRoom(house, id)` -> house
+- `addItem(house, kind, roomId, x?, z?)` -> `{ house, id }`, or `{ house, id: null }` when the room is full
+- `snapItem(house, id, worldX, worldZ)` -> `{ roomId, x, z }`; nearest legal spot, may change room
+- `moveItem(house, id, worldX, worldZ)`, `rotateItem(house, id)`, `removeItem(house, id)` -> house
+- `paintRoom(house, id, { wall?, floor? })` -> house
+- `itemRect(house, item)` -> `{ x0, z0, x1, z1 }` in world cells, rotation applied
+
+A resize or a moved room keeps every item legal: items are nudged to the nearest legal spot. An edit that cannot keep them all returns the house unchanged; it never drops furniture.
+
+`layout.js`
+- `doors(house)` -> `[{ a, b, axis, x, z, width }]`; one per pair of rooms sharing at least 2 cells of wall, centred on the shared part; `axis` is the direction the wall runs, `'x'` or `'z'`
+- `walls(house)` -> `[{ roomId, side, x0, z0, x1, z1 }]`; per room, side `n|s|w|e`, with door gaps cut out
+- `WALL_T` 0.2, `WALL_H` 2.6, `DOOR_W` 1.4, `DOOR_H` 2.1
+- `groups(house)` -> arrays of room ids reachable from each other
+
+`walk.js`
+- `startWalk(house, roomId?)` -> `{ x, z, yaw }`, a free spot
+- `buildWorld(house)` -> precomputed colliders
+- `step(world, pos, dx, dz)` -> `{ x, z }`; slides along walls and solid items, sub-steps long moves, radius `WALKER_R` 0.28
+
+Items that overlap a doorway's clear zone are not solid while walking, so a doorway cannot be blocked.
+
+`history.js`: `createHistory(house)` -> `{ current, push(house), undo(), redo(), canUndo, canRedo }`, capped at 100 steps
+
+`save.js`: `toJSON(house)` -> string; `fromJSON(text)` -> house, migrating old versions; throws `ModelError` on damaged data
+
+`store.js`: `createStore(storage)` over a localStorage-like object: `load()` -> `{ house, problem }`, `save(house)` -> `{ ok, problem }`. A damaged save is copied to a backup key before anything is written over it.
+
+## View API
+
+`src/view/view.js`: `createView(canvas)` ->
+- `setHouse(house)`; `setSelection({ roomId?, itemId? } | null)`
+- `setMode('build' | 'walk')`; `setWalker({ x, z, yaw, pitch })`
+- `preview({ roomId | itemId, x, z, ok } | null)`: world position of something being dragged
+- `pick(clientX, clientY)` -> `{ itemId?, roomId?, x, z }` in world cells (build mode)
+- `panBy(dx, dy)`, `zoomBy(factor, clientX, clientY)`, `frameHouse()`; `toScreen(x, z)` -> `{ x, y }`
+- `resize()`, `render()`
+
+Build mode looks down on the house without a ceiling. Walk mode is first person at eye height 1.5 with a ceiling.
+Yaw 0 faces -z; positive yaw turns left. Frames are drawn only when something changed. Pixel ratio is capped at 2. No real-time shadows.
+`src/view/items.js`: `buildItem(kind)` -> `THREE.Group`, centred on the footprint, standing on y = 0.
