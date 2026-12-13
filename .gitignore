@@ -2,7 +2,6 @@
 node_modules/
 .env
 .env.*
-# hub-managed, lead cannot edit
-.claude/settings.json
-# local lead instructions (local paths, hub internals): never public
+# local settings, not part of the app
+.claude/
 CLAUDE.md
