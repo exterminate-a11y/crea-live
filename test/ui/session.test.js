@@ -568,6 +568,47 @@ test('changes that could not be saved stay on the screen, told once, and saving 
   assert.deepEqual(b.session.house, mine);
 });
 
+test('a tab that is left does not write over what another tab has stored; its own unsaved house is set aside', () => {
+  for (const walking of [false, true]) for (const newer of [false, true]) {
+    const { storage, a, b, stored } = twoTabs();
+    a.session.catchUp();
+    storage.broken = true;
+    a.session.addItem('bed');
+    storage.broken = false;
+    if (walking) a.session.enterWalk();
+    if (newer) storage.data.set(STORED, '{"version":999,"rooms":[]}');
+    else b.session.addRoom('living');
+    const theirs = stored();
+    const mine = a.session.house;
+    a.session.flush(); // hidden, so it has not looked
+    a.session.flush();
+    assert.equal(stored(), theirs);
+    assert.deepEqual(copies(storage), [toJSON(mine)], 'one copy');
+    if (walking) a.session.exitWalk();
+    else a.session.catchUp();
+    assert.equal(a.session.house, mine);
+    assert.equal(a.told.at(-1), newer ? WORDS.load['newer-save'] : WORDS.twoTabs.changed);
+  }
+  // With everything saved there is nothing to set aside.
+  const { storage, a, stored } = twoTabs();
+  const theirs = stored();
+  a.session.flush();
+  assert.deepEqual([stored(), copies(storage)], [theirs, []]);
+});
+
+test('a house that is gone or broken when the tab is left is stored again, also during a walk', () => {
+  for (const text of [undefined, '{oops']) for (const walking of [false, true]) {
+    const { storage, a, stored } = twoTabs();
+    a.session.catchUp();
+    if (walking) a.session.enterWalk();
+    if (text) storage.data.set(STORED, text);
+    else storage.data.delete(STORED);
+    a.session.flush();
+    assert.equal(stored(), toJSON(a.session.house));
+    assert.deepEqual(copies(storage), text ? [text] : []);
+  }
+});
+
 test('when the stored house is gone or broken, the one on the screen stays and is stored again on leaving', () => {
   for (const text of [undefined, '{oops']) {
     const { storage, a, stored } = twoTabs();
@@ -646,6 +687,7 @@ test('a tab that could not read the save goes on when another tab has stored a h
     const keeps = built && frozen;
     assert.equal(a.session.house.rooms.length, keeps ? 1 : 5);
     assert.equal(a.session.state.saveOk, !keeps);
+    if (frozen) assert.deepEqual(a.told, [WORDS.load['newer-save']], 'no second message');
     a.session.flush();
     assert.equal(storage.data.get(STORED), b.getItem(STORED));
     a.session.addRoom('bedroom');

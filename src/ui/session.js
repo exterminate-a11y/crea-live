@@ -125,6 +125,24 @@ export function createSession({
     }
   }
 
+  /**
+   * Saves what is not in the store, or not any more. To be called when this tab is left. What another tab has
+   * stored in the meantime stays; a house that is only on the screen is then set aside.
+   */
+  function flush() {
+    try {
+      const news = store.news();
+      if (news?.house || news?.problem === 'newer-save') {
+        if ((unsaved || lost) && !frozen) store.setAside(house());
+        return;
+      }
+      if (news && house().rooms.length > 0) lost = true;
+    } catch (e) {
+      report(e);
+    }
+    if (unsaved || lost) { save(); onChange(); }
+  }
+
   function takeIn({ house: stored, problem }) {
     if (problem === 'newer-save') {
       if (frozen) return;
@@ -602,8 +620,7 @@ export function createSession({
     setPattern(id) { patternId = id; onChange(); },
     setPart(p) { part = p; onChange(); },
     enterWalk, exitWalk, look, walk, movePets, toggleTime, retrySave, catchUp, targetRoom, reframe,
-    /** Saves what is not in the store, or not any more. */
-    flush() { if (unsaved || lost) { save(); onChange(); } },
+    flush,
     /** Screen rectangle of the selected thing while its buttons may show, else null. */
     selectionRect() {
       if (mode !== 'build' || !sel || (drag && drag.kind !== 'size')) return null;

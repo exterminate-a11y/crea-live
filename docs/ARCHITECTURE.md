@@ -75,7 +75,7 @@ The clear zone is the door's width and one cell deep on each side. Items are not
 - `setAside(house)` -> `{ ok, problem }`: copies a house to a backup key
 - Saving over a version of the same house that this store has not loaded first copies that version to a key of its own. There is one such key, so only the last version written over this way is kept, and the 100 backup keys are not used up. When the copy does not fit, nothing is saved
 
-The app has one house. With two tabs open, the version stored last counts: a tab takes it over when it is shown again and when another tab saves, after a walk if one is going on. That starts a new undo history and drops the selection and a drag. If it is a house with another id, the one on the screen is set aside first. A tab with changes it could not save keeps its own house and says so. When the stored house is gone or damaged, the tab keeps its house and stores it again at the next edit or when it is left; one from a newer app stays untouched.
+The app has one house. With two tabs open, the version stored last counts: a tab takes it over when it is shown again and when another tab saves, after a walk if one is going on. That starts a new undo history and drops the selection and a drag. If it is a house with another id, the one on the screen is set aside first. A tab with changes it could not save keeps its own house and says so. When the stored house is gone or damaged, the tab keeps its house and stores it again at the next edit or when it is left; one from a newer app stays untouched. A tab that is left never writes over what another tab has stored since: a house that is only on its screen is set aside instead.
 
 ## View API
 

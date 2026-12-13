@@ -72,6 +72,7 @@ test('buttons are 56 px, in the stylesheet and where the floating ones are place
   assert.equal(BUTTON, 56);
   assert.deepEqual(source.match(/--btn:[^;]*/g), ['--btn: 56px']);
   for (const size of ['min-width', 'min-height']) assert.match(body('.btn'), new RegExp(`${size}: var\\(--btn\\);`));
+  for (const size of ['width', 'height']) assert.match(body('.swatch'), new RegExp(`(^|\\s)${size}: var\\(--btn\\);`));
 });
 
 test('the joystick has a size, and phones held sideways get the bar on the right', () => {

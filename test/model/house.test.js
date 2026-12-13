@@ -470,6 +470,14 @@ test('a standing item added without a position may be turned although it would f
   assert.ok(turned > 0);
 });
 
+test('a standing item added without a position is not turned when that leaves no more floor', () => {
+  for (const [type, kind] of [['bedroom', 'pool'], ['gameroom', 'bed'], ['gameroom', 'bunk']]) {
+    const room = h.addRoom(h.createHouse(), type);
+    const added = h.addItem(room.house, kind, room.id);
+    assert.equal(item(added.house, added.id).rot, 0, `${kind} in a ${type}`);
+  }
+});
+
 test('adding to a crowded room of the largest size is quick enough for a tap', () => {
   const rng = random(23);
   for (const { id: type } of ROOM_TYPES) {
