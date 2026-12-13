@@ -395,6 +395,7 @@ test('a save from a newer version is told and stays untouched', () => {
   assert.deepEqual(r.told, [WORDS.load['newer-save']]);
   r.session.addRoom('bedroom');
   r.session.retrySave();
+  assert.deepEqual(r.told, [WORDS.load['newer-save'], WORDS.load['newer-save']], 'told again when asked to save');
   r.session.flush();
   assert.deepEqual([...storage.data], [['crea-live.house', text]]);
   assert.equal(r.session.state.saveOk, false);
