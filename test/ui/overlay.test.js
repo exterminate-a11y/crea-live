@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { roomButtons, itemButtons, mostVisible, screenRect, BUTTON, GAP } from '../../src/ui/overlay.js';
+import { roomButtons, itemButtons, mostVisible, screenRect, BUTTON, GAP, toastGoesLow } from '../../src/ui/overlay.js';
 
 // Clear areas of a small phone upright and on its side, below the top buttons.
 const AREAS = [{ x0: 4, y0: 68, x1: 316, y1: 492 }, { x0: 4, y0: 68, x1: 492, y1: 316 }];
@@ -54,4 +54,12 @@ test('the most visible room is the one with the most pixels in the clear area', 
   assert.equal(mostVisible(rooms, toScreen, { x0: 0, y0: 0, x1: 60, y1: 100 }).id, 'a');
   assert.equal(mostVisible(rooms, toScreen, { x0: 0, y0: 500, x1: 60, y1: 600 }), null);
   assert.deepEqual(screenRect(toScreen, { x0: 1, z0: 2, x1: 3, z1: 4 }), { x0: 10, y0: 20, x1: 30, y1: 40 });
+});
+
+test('a message moves down only when buttons are at the top and the bottom is free', () => {
+  const bounds = { x0: 4, y0: 68, x1: 371, y1: 591 };
+  assert.equal(toastGoesLow([], bounds), false);
+  assert.equal(toastGoesLow([{ x: 200, y: 96 }, { x: 200, y: 260 }], bounds), true);
+  assert.equal(toastGoesLow([{ x: 200, y: 300 }, { x: 200, y: 560 }], bounds), false);
+  assert.equal(toastGoesLow([{ x: 200, y: 96 }, { x: 200, y: 560 }], bounds), false);
 });

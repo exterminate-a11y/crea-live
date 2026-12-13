@@ -82,3 +82,12 @@ export function itemButtons(rect, bounds) {
   const y = above - R >= bounds.y0 ? above : rect.y1 + OFF;
   return place([['turn', mx - half, y], ['bin', mx + half, y]], bounds);
 }
+
+const TOAST = 84; // height a message may take up, with some air around it
+
+/** Should a passing message go to the bottom of the clear area, because buttons are in its way at the top? */
+export function toastGoesLow(spots, bounds) {
+  const high = spots.some((p) => p.y - R < bounds.y0 + TOAST);
+  const low = spots.some((p) => p.y + R > bounds.y1 - TOAST);
+  return high && !low;
+}

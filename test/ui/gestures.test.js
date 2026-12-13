@@ -179,3 +179,12 @@ test('a given target, such as a handle, wins over what lies under the finger', (
   r.g.move(1, 0, 40);
   assert.deepEqual(r.log[0][1].target, { handle: 'n' });
 });
+
+test('a pan keeps the ground under the finger from the first touch', () => {
+  let x = 0;
+  let y = 0;
+  const g = createGestures({ hitTest: () => ({}), on: { pan: ({ dx, dy }) => { x += dx; y += dy; } } });
+  g.down(1, 100, 100);
+  for (let i = 1; i <= 20; i++) g.move(1, 100 + i * 2, 100 - i * 3);
+  assert.deepEqual([x, y], [40, -60]);
+});

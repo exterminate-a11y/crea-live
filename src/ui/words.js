@@ -2,7 +2,7 @@
 export const WORDS = {
   start: 'Tap ➕ to add a room!',
   roomFirst: 'Add a room first!',
-  full: 'This room is full!',
+  full: 'This room is full! Make it bigger.',
   noFit: 'That does not fit there.',
   noTurn: 'No space to turn it.',
   pickColour: 'Pick a color first!',
@@ -11,13 +11,13 @@ export const WORDS = {
   oops: 'Oops! Try that again.',
   saved: 'Saved!',
   save: {
-    full: 'There is no space to save! New changes will be lost when you close this.',
-    unavailable: 'I can’t save here! Your changes will be lost when you close this.',
+    full: 'There is no space to save! New changes will be lost when you close Crea-live.',
+    unavailable: 'I can’t save here! Your house will be gone when you close Crea-live.',
   },
   load: {
     damaged: 'Your saved house broke, so I can’t open it. I will keep a copy. You can start a new one!',
-    'newer-save': 'Your house needs a newer Crea-live. It is safe! Close this and open it again. I won’t save what you build now.',
-    unavailable: 'I can’t save here! Your changes will be lost when you close this.',
+    'newer-save': 'Your house needs a newer Crea-live. It is safe! Close Crea-live and open it again. I won’t save what you build now.',
+    unavailable: 'I can’t save here! Your house will be gone when you close Crea-live.',
   },
   no3d: 'This phone or browser can’t show 3D. Try a different one.',
 };

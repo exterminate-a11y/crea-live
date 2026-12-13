@@ -314,9 +314,13 @@ export function createHouseScene() {
 
   // A thing of height h standing on z0..z1 covers the ground from z0 - h * LEAN to z1 on the screen.
   const LEAN = COS / SIN;
+  const SMALL = 0.5; // cells
 
   function pickItem(x, z) {
     const slack = Math.min(14 / cam.scale, 0.45); // about half a fingertip, less than a step in the house
+    // Where several things are under the finger, the chosen one comes first, then small things, which
+    // have no other place to be touched, then the one in front.
+    const rank = (item, distance) => (item.id === selection?.itemId ? 2 : distance === 0 && Math.max(itemKind(item.kind).w, itemKind(item.kind).d) <= SMALL ? 1 : 0);
     let best = null;
     for (const item of items()) {
       const r = itemRect(house, item), h = itemKind(item.kind).h;
@@ -324,7 +328,10 @@ export function createHouseScene() {
       const distance = Math.hypot(dx, dz);
       if (distance > slack) continue;
       const height = Math.min(h, (r.z1 - z) / LEAN); // where the view line meets the item; higher is in front
-      if (!best || distance < best.distance || (distance === best.distance && height > best.height)) best = { item, distance, height };
+      const first = rank(item, distance);
+      if (!best || first > best.first || (first === best.first && (distance < best.distance || (distance === best.distance && height > best.height)))) {
+        best = { item, distance, height, first };
+      }
     }
     return best?.item;
   }

@@ -105,7 +105,8 @@ export function createGestures({
         if (state === 'drag') cb.dragMove({ x, y });
       } else {
         state = 'pan';
-        cb.pan({ dx, dy, target: start.target, first: true });
+        // Includes the way travelled while it could still be a tap, so the ground stays under the finger.
+        cb.pan({ dx: x - start.x, dy: y - start.y, target: start.target, first: true });
       }
     } else if (state === 'drag') {
       cb.dragMove({ x, y });

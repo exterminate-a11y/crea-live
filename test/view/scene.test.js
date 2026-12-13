@@ -329,3 +329,25 @@ test('a resized room gets a new shape', () => {
   const mesh = visibleMeshes(view.scene).find((m) => m.name === `room ${r.id}`);
   assert.deepEqual([mesh.geometry.boundingBox.max.x, mesh.geometry.boundingBox.max.z], [7, 6]);
 });
+
+test('a small thing between big ones can be picked, and the chosen thing comes first', () => {
+  const s = createHouseScene();
+  s.setSize(375, 595);
+  // A lamp with a bed behind it and a toilet that hides its foot.
+  const house = {
+    version: 1, id: 'h', name: 'H', nextId: 10,
+    rooms: [{ id: 'r1', type: 'living', x: 0, z: 0, w: 7, d: 6, wall: 'mint', floor: 'wood' }],
+    items: [
+      { id: 'i2', kind: 'bed', roomId: 'r1', x: 1, z: 1.5, rot: 0 },
+      { id: 'i3', kind: 'lamp', roomId: 'r1', x: 0.5, z: 3, rot: 0 },
+      { id: 'i4', kind: 'toilet', roomId: 'r1', x: 1, z: 4, rot: 0 },
+    ],
+  };
+  s.setHouse(house);
+  const at = (x, z) => { const p = s.toScreen(x, z); return s.pick(p.x, p.y).itemId; };
+  assert.equal(at(0.5, 3), 'i3');
+  assert.equal(at(1.3, 4), 'i4');
+  assert.equal(at(1.2, 1.5), 'i2');
+  s.setSelection({ itemId: 'i4' });
+  assert.equal(at(0.5, 3.1), 'i4');
+});
