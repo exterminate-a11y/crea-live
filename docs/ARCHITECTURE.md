@@ -87,5 +87,5 @@ The clear zone is the door's width and one cell deep on each side. Items are not
 
 Build mode looks down on the house without a ceiling. Walk mode is first person at eye height 1.5 with a ceiling.
 Yaw 0 faces -z; positive yaw turns left. Frames are drawn only when something changed. Pixel ratio is capped at 2 and goes down by itself when frames are slow. No real-time shadows.
-`src/view/furniture/*.js`: one file per group, each exporting `MODELS`: `{ kind(mesher, w, d, h) }`.
-`src/view/items.js`: joins them; `buildItem(kind)` -> `THREE.Group`, centred on the footprint, standing on y = 0.
+`src/view/furniture/*.js`: one file per group, each exporting `MODELS`: `{ kind(mesher, w, d, h) }` and `GLOW`: `{ kind: { x, y, z, color } }`, the middle and colour of the bright part of items that glow.
+`src/view/items.js`: joins them; `itemGlow(kind)` gives the glow or null; `buildItem(kind)` -> `THREE.Group`, centred on the footprint, standing on y = 0.
