@@ -368,13 +368,16 @@ const ROOMS = [
 
 /**
  * The one case below of the exception in docs/ARCHITECTURE.md for crowded rooms: not every arrangement is
- * tried. In a room made smaller, this thing moves although the others could have been put around it.
+ * tried. In a room made smaller, this thing moves although the others could have been put around it. One by
+ * one they do not fit, so all things of the layer are put down again. Without that step the new size would
+ * be refused, so the test also expects this case to happen.
  */
 const CROWDED = 'resizeRoom, seed 153, i11 (bookshelf) in the changed room';
 
 for (const [name, { house: build, change }, atLeast] of ROOMS) test(`what stays and what moves: ${name}`, (t) => {
   const { count, check } = tally(t, atLeast);
   let cases = 0;
+  let crowded = false;
   for (let seed = 1; seed <= 300; seed++) {
     const rng = random(seed);
     const house = build(rng, seed);
@@ -409,6 +412,7 @@ for (const [name, { house: build, change }, atLeast] of ROOMS) test(`what stays 
       } else {
         count(`${where}, rug stays in a doorway`, kindOf(was).flat && inDoorway(still, was));
         count('undisturbed beside it', mates.some(disturbed));
+        if (said === CROWDED) crowded = place(now) !== place(was);
         // Only when the others cannot be put around it does it make space for them.
         if (place(now) !== place(was) && said !== CROWDED) {
           const staying = { ...still, items: mates.filter((i) => !disturbed(i)) };
@@ -417,5 +421,6 @@ for (const [name, { house: build, change }, atLeast] of ROOMS) test(`what stays 
       }
     }
   }
+  if (name === 'resizeRoom') assert.ok(crowded, `${CROWDED}: all things of the layer are put down again, so that the new size is possible`);
   check(cases);
 });

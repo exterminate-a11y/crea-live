@@ -60,7 +60,7 @@ Flat items (rugs, the dance floor) may lie under standing items and pets, and in
 - `buildWorld(house)` -> precomputed colliders
 - `step(world, pos, dx, dz)` -> `{ x, z }`; slides along walls and solid items, is guided into a doorway when pushing at its frame, sub-steps long moves, radius `WALKER_R` 0.28
 
-The clear zone is the door's width and one cell deep on each side. Items are not placed there. If a new doorway appears in front of an item, the item goes to the nearest free spot in its room. If no spot is left for it, it stands in a doorway and is not solid while walking.
+The clear zone is the door's width and one cell deep on each side. Only flat items are placed there. If a new doorway appears in front of any other item, that item goes to the nearest free spot in its room. If no spot is left for it, it stands in a doorway and is not solid while walking.
 
 After a room was moved, added or made another size, the items that have to move are put down one by one, big ones first, around those that are fine. If they do not all fit that way, all items of that layer in the room are put down again, and if that fails too, they stay where they are, or the change is refused when they would not be inside the walls. Not every arrangement is tried. So in a crowded room an item can stand in a doorway, or an item that was fine can move, although there is an arrangement that avoids it.
 
