@@ -123,7 +123,13 @@ Only houses that can be read are offered for saving. The open one is saved as it
 
 Two houses can have the same name, after a copy was opened or when two tabs changed one house. `src/ui/names.js` tells them apart on My Houses: the first in the list is shown with its own name, the next as "My house 2", and so on, past names that houses really have. The house itself keeps its name, because the store takes houses with the same name, rooms and furniture for the same one. The removed house that can come back is counted in its old place, so the others keep their numbers while it is away; one that another tab removed but that is still open here is shown last instead. The numbers are worked out from the list as it is now and are not stored, so they can change later, for example when that house is gone for good because another one is removed. "Older copies" are shown with their own names, a plan and what is in them. The box for changing a name has the name of the house itself, because what is in it is stored.
 
-The name of a saved file is made from the name that is shown, with its number. Letters with their accents, numbers, hyphens and spaces stay; other signs and emoji become a space. An emoji can leave an invisible character behind, so the file name of a house that is named with only such an emoji can look empty after "Crea-live". A name that is then longer than 40 characters is shortened in the middle, which keeps its end. Two houses can still get the same file name, for example when their names differ only in signs, or when a long name already ends in the same number several times, such as "2 2 2 2 2".
+The name of a saved file is "Crea-live", a space, the name of the house and ".json". For that, the name that is shown, with its number, is changed in this order:
+1. Unicode letters, marks (such as accents) and numbers stay, and so do hyphens. Each run of other characters, such as spaces, signs and most of what emoji are made of, becomes one space.
+2. Spaces at the start and the end are dropped.
+3. When more than 40 Unicode code points are left, only the first 30 and the last 10 stay, so the number at the end does. A letter on the screen can be several code points, as in Hindi, so such names are shortened sooner.
+4. When nothing is left, it is "house".
+
+Some emoji, such as ❤️, have an invisible mark that stays, so a file name with only that looks empty after "Crea-live". Two houses can still get the same file name, for example when their names differ only in signs, or when a long name already ends in the same number several times, such as "2 2 2 2 2".
 
 ## View API
 

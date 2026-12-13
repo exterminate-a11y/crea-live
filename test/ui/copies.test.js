@@ -84,7 +84,9 @@ test('the file has a name that can be read and that every phone takes', async ()
   }
   for (const [name, file] of [
     ['My house', 'Crea-live My house.json'], ['Zoë’s “Castle”', 'Crea-live Zoë s Castle.json'], ['a/b\\c', 'Crea-live a b c.json'],
-    ['🏰', 'Crea-live house.json'], ['❤\uFE0F', 'Crea-live \uFE0F.json'], ['a-b', 'Crea-live a-b.json'], ['家', 'Crea-live 家.json'], ['x'.repeat(500), `Crea-live ${'x'.repeat(40)}.json`], [`${'x'.repeat(50)}yz 12`, `Crea-live ${'x'.repeat(30)}xxxxxyz 12.json`],
+    ['🏰', 'Crea-live house.json'], ['❤\uFE0F', 'Crea-live \uFE0F.json'], ['a-b', 'Crea-live a-b.json'], ['a  b', 'Crea-live a b.json'], ['a !? b', 'Crea-live a b.json'], [' !a! ', 'Crea-live a.json'],
+    ['😀'.repeat(30), 'Crea-live house.json'], ['y'.repeat(41), `Crea-live ${'y'.repeat(40)}.json`], ['कि'.repeat(20), `Crea-live ${'कि'.repeat(20)}.json`], [`${'कि'.repeat(20)}ab`, `Crea-live ${'कि'.repeat(19)}ab.json`],
+    ['家', 'Crea-live 家.json'], ['x'.repeat(500), `Crea-live ${'x'.repeat(40)}.json`], [`${'x'.repeat(50)}yz 12`, `Crea-live ${'x'.repeat(30)}xxxxxyz 12.json`],
   ]) assert.equal((await download({ ...createHouse(), name })).name, file);
   // Houses that get the same file name in spite of their different names.
   const long = `${'x'.repeat(45)} 2 2 2 2 2`;
