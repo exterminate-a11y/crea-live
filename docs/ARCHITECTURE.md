@@ -53,7 +53,7 @@ A resize or a moved room keeps every item legal: items are nudged to the nearest
 `walk.js`
 - `startWalk(house, roomId?)` -> `{ x, z, yaw }`, a free spot; other rooms are tried when this one is packed. In a completely packed house the walker starts on furniture and can walk off it
 - `buildWorld(house)` -> precomputed colliders
-- `step(world, pos, dx, dz)` -> `{ x, z }`; slides along walls and solid items, sub-steps long moves, radius `WALKER_R` 0.28
+- `step(world, pos, dx, dz)` -> `{ x, z }`; slides along walls and solid items, is guided into a doorway when pushing at its frame, sub-steps long moves, radius `WALKER_R` 0.28
 
 The clear zone is the door's width and one cell deep on each side. Items are not placed there. If a new doorway appears in front of an item that has nowhere else to go, the item stays and is not solid while walking.
 

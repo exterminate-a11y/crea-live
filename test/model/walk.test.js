@@ -203,3 +203,46 @@ test('a walker that starts in a wall, outside or in furniture gets out', () => {
   }
   assert.deepEqual(step(buildWorld(createHouse()), { x: 3, z: 4 }, 1, 1), { x: 3, z: 4 });
 });
+
+test('pushing straight at a door frame leads through the doorway, from every side', () => {
+  const rng = random(77);
+  let tried = 0;
+  for (let n = 0; n < 40; n++) {
+    const house = randomHouse(rng, 6, 0);
+    const world = buildWorld(house);
+    for (const door of doors(house)) {
+      for (const way of [-1, 1]) {
+        for (const beside of [-0.85, -0.6, 0.6, 0.85]) {
+          const along = door.axis === 'x';
+          const put = (side, across) => (along ? { x: door.x + side, z: door.z + across } : { x: door.x + across, z: door.z + side });
+          const start = put(beside, -way * 0.7);
+          // Only places where the walker can stand: a doorway near a corner has less room beside it.
+          const rested = step(world, start, 0, 0);
+          if (Math.hypot(rested.x - start.x, rested.z - start.z) > 1e-6) continue;
+          const from = roomAt(house, start).id;
+          let pos = start;
+          for (let i = 0; i < 60; i++) pos = step(world, pos, along ? 0 : way * 0.05, along ? way * 0.05 : 0);
+          assert.notEqual(roomAt(house, pos).id, from, `${JSON.stringify(door)} from ${beside}`);
+          tried++;
+        }
+      }
+    }
+  }
+  assert.ok(tried > 200, `only ${tried} starts`);
+});
+
+test('a wall away from the doorway does not pull the walker sideways, and steering away wins', () => {
+  let { house, id } = addRoom(createHouse(), 'living');
+  ({ house } = addRoom(house, 'living', id));
+  const door = doors(house)[0];
+  const along = door.axis === 'x';
+  const world = buildWorld(house);
+  const push = (side, steer) => {
+    const start = along ? { x: door.x + side, z: door.z - 0.5 } : { x: door.x - 0.5, z: door.z + side };
+    const end = step(world, start, along ? steer : 0.05, along ? 0.05 : steer);
+    return along ? end.x - start.x : end.z - start.z;
+  };
+  assert.equal(push(1.1, 0), 0);
+  assert.ok(push(0.8, 0) < 0);
+  assert.ok(push(0.8, 0.03) > 0);
+});

@@ -12,6 +12,10 @@ const EPS = 1e-6;
 /** Long moves are cut into pieces of this length so that diagonal moves slide into doorways. */
 const SUB_STEP = 0.1;
 const MAX_SUB_STEPS = 400;
+/** How far beside a doorway a walker pushing at the wall is still guided into it. */
+const GUIDE = 0.45;
+/** Guiding stops when the walker steers this much (as a share of the push) away from the doorway. */
+const STEER = 0.3;
 /** Further than any house is wide. */
 const MAX_MOVE = 1000;
 /** Fine enough to find every gap a walker fits in, as items stand on half cells. */
@@ -37,6 +41,7 @@ function colliders(house) {
     const [rx, rz] = door.axis === 'x' ? [along, across] : [across, along];
     open.push({ x0: door.x - rx, z0: door.z - rz, x1: door.x + rx, z1: door.z + rz });
   }
+  const strips = open.slice(house.rooms.length).map((rect, i) => ({ rect, alongX: doors[i].axis === 'x' }));
   const zones = doors.map(clearZone);
   const rooms = new Map(house.rooms.map((room) => [room.id, room]));
   const solid = [];
@@ -46,7 +51,7 @@ function colliders(house) {
     const placed = { x0: rect.x0 + room.x, z0: rect.z0 + room.z, x1: rect.x1 + room.x, z1: rect.z1 + room.z };
     if (itemKind(item.kind).solid && !zones.some((zone) => overlaps(placed, zone))) solid.push(grow(placed, WALKER_R));
   }
-  return { open, solid };
+  return { open, solid, strips };
 }
 
 const grow = (r, by) => ({ x0: r.x0 - by, z0: r.z0 - by, x1: r.x1 + by, z1: r.z1 + by });
@@ -54,7 +59,8 @@ const contains = (r, x, z, margin) => x > r.x0 - margin && x < r.x1 + margin && 
 const insideAny = (rects, x, z) => rects.some((rect) => contains(rect, x, z, -EPS));
 
 /**
- * Moves a walker by dx, dz and returns `{ x, z }`. It slides along walls and solid items.
+ * Moves a walker by dx, dz and returns `{ x, z }`. It slides along walls and solid items,
+ * and one that pushes against the frame of a doorway is guided into the opening.
  * A walker that is in a wall or outside first goes to the nearest place inside the house; one that is
  * in an item can walk freely until it is out. In a house without rooms the walker stays put.
  * Numbers that are not finite are an error.
@@ -76,10 +82,37 @@ export function step(world, pos, dx, dz) {
   const count = Math.min(Math.ceil(Math.hypot(moveX, moveZ) / SUB_STEP), MAX_SUB_STEPS);
   for (let i = 0; i < count; i++) {
     const solid = insideAny(data.solid, x, z) ? [] : data.solid;
-    x = slideX(data.open, solid, x, z, x + moveX / count);
-    z = slideZ(data.open, solid, x, z, z + moveZ / count);
+    const toX = x + moveX / count;
+    const toZ = z + moveZ / count;
+    x = slideX(data.open, solid, x, z, toX);
+    z = slideZ(data.open, solid, x, z, toZ);
+    if (Math.abs(moveZ) >= Math.abs(moveX)) {
+      const to = guide(data.strips, true, x, z, moveX, moveZ, Math.abs(toZ - z));
+      x = slideX(data.open, solid, x, z, to);
+    } else {
+      const to = guide(data.strips, false, z, x, moveZ, moveX, Math.abs(toX - x));
+      z = slideZ(data.open, solid, x, z, to);
+    }
   }
   return { x, z };
+}
+
+/**
+ * Where a walker stopped by a door frame should go sideways to get into the doorway.
+ * `side` is the position along the wall, `at` the position across it, `lost` the distance not walked.
+ */
+function guide(strips, alongX, side, at, steer, push, lost) {
+  if (lost < EPS) return side;
+  const [lo, hi, sideLo, sideHi] = alongX ? ['z0', 'z1', 'x0', 'x1'] : ['x0', 'x1', 'z0', 'z1'];
+  for (const { rect, alongX: along } of strips) {
+    if (along !== alongX || at < rect[lo] - EPS || at > rect[hi] + EPS) continue;
+    if (Math.sign((rect[lo] + rect[hi]) / 2 - at) !== Math.sign(push)) continue;
+    const off = Math.min(Math.max(side, rect[sideLo]), rect[sideHi]) - side;
+    if (off === 0 || Math.abs(off) > GUIDE) continue;
+    if (Math.sign(steer) === -Math.sign(off) && Math.abs(steer) > STEER * Math.abs(push)) continue;
+    return side + Math.sign(off) * Math.min(lost, Math.abs(off));
+  }
+  return side;
 }
 
 function nearestOpen(open, x, z) {
