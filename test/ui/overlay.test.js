@@ -64,6 +64,14 @@ test('anything in sight can be deleted; out of sight it has no buttons', () => {
   assert.deepEqual(itemButtons({ x0: 400, y0: 100, x1: 500, y1: 200 }, AREAS[0]), {});
 });
 
+test('an item level with the top buttons keeps its own buttons, inside the clear area', () => {
+  const rect = { x0: 100, y0: 40, x1: 120, y1: 58 };
+  assert.deepEqual(itemButtons(rect, AREAS[1]), {});
+  const spots = itemButtons(rect, AREAS[1], { ...AREAS[1], y0: 0 });
+  assert.deepEqual(Object.keys(spots), ['turn', 'bin']);
+  checkSpots(spots, AREAS[1]);
+});
+
 test('the most visible room is the one with the most pixels in the clear area', () => {
   const toScreen = (x, z) => ({ x: x * 10, y: z * 10 });
   const rooms = [{ id: 'a', x: 0, z: 0, w: 4, d: 4 }, { id: 'b', x: 4, z: 0, w: 12, d: 4 }];

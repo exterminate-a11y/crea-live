@@ -28,7 +28,7 @@ Houses are treated as immutable: every edit returns a new house, which makes und
 ## Model API
 
 `catalog.js`
-- `ROOM_TYPES`: `[{ id, label, icon, w, d, wall, floor }]` default size and paint
+- `ROOM_TYPES`: `[{ id, label, icon, w, d, group, wall, floor }]` default size, the furniture group that suits it, and paint
 - `ITEMS`: `[{ kind, label, icon, w, d, h, group, solid, flat, glow, pet }]` footprint at rot 0, height
 - `GROUPS`: `[{ id, label, icon }]` how furniture cards are grouped; `PATTERNS`: `[{ id, label }]`
 - `PAINTS`: `[{ id, label, color }]` color is a `#rrggbb` string
@@ -36,10 +36,10 @@ Houses are treated as immutable: every edit returns a new house, which makes und
 
 `house.js` (edits throw `ModelError` with a `code` on invalid input)
 - `createHouse({ id, name })`
-- `addRoom(house, type, near?)` -> `{ house, id }`; picks a free spot joined to the house
+- `addRoom(house, type, near?)` -> `{ house, id }`; picks a free spot joined to `near`, or to the house when there is no space around it, that keeps the whole house compact
 - `snapRoom(house, id, x, z)` -> `{ x, z }`; nearest legal spot for a dragged room, pulled to touch a neighbour when close
 - `moveRoom(house, id, x, z)`, `resizeRoom(house, id, { x, z, w, d })`, `removeRoom(house, id)` -> house
-- `addItem(house, kind, roomId, x?, z?)` -> `{ house, id }`, or `{ house, id: null }` when the room is full
+- `addItem(house, kind, roomId, x?, z?)` -> `{ house, id }`, or `{ house, id: null }` when the room is full. Takes the free spot nearest to `x, z`; one that is not given is the middle. A standing item without both goes near the middle but leaves floor free for the furniture that suits the room
 - `snapItem(house, id, worldX, worldZ)` -> `{ roomId, x, z }`; nearest legal spot, may change room
 - `moveItem(house, id, worldX, worldZ)`, `rotateItem(house, id)`, `removeItem(house, id)` -> house
 - `paintRoom(house, id, { wall?, floor?, wallPattern?, floorPattern? })` -> house
@@ -80,12 +80,15 @@ The clear zone is the door's width and one cell deep on each side. Items are not
 - `preview({ roomId | itemId, x, z, ok } | null)`: world position of something being dragged
 - `pick(clientX, clientY)` -> `{ itemId?, roomId?, x, z }` in world cells (build mode); an item comes with its `roomId`
 - `panBy(dx, dy)`, `zoomBy(factor, clientX, clientY)`, `frameHouse()`; `toScreen(x, z)` -> `{ x, y }`
+- `frameRoom(roomId)`: fits one room on the screen; throws `ViewError` for an unknown room. A new canvas size frames the same room or house again until the player pans or zooms; if that room is gone, the house
+- `buildScale()` -> CSS pixels per cell in build mode
 - `setTime('day' | 'night')`: at night `glow` items light up their surroundings; only walk mode changes
 - `setPets([{ itemId, x, z, yaw, moving }] | null)`: where pets are in walk mode; null puts them at their item's spot
-- `setBusy(boolean)`: while true a picture is drawn every frame, so slow drawing is noticed during a drag too
+- `setBusy(boolean)`: while true a picture is drawn every frame, so slow drawing is noticed during a drag too. Steady frames of 41 to 500 ms lower the pixel ratio within about two seconds
 - `resize()`, `render()`
 
 Build mode looks down on the house without a ceiling. Walk mode is first person at eye height 1.5 with a ceiling.
 Yaw 0 faces -z; positive yaw turns left. Frames are drawn only when something changed. Pixel ratio is capped at 2 and goes down by itself when frames are slow. No real-time shadows.
+`src/view/paint.js` lights rooms and furniture at their corners instead of at every pixel. It knows one sky light and one sun; another light in the scene would have no effect on them.
 `src/view/furniture/*.js`: one file per group, each exporting `MODELS`: `{ kind(mesher, w, d, h) }` and `GLOW`: `{ kind: { x, y, z, color } }`, the middle and colour of the bright part of items that glow.
 `src/view/items.js`: joins them; `itemGlow(kind)` gives the glow or null; `buildItem(kind)` -> `THREE.Group`, centred on the footprint, standing on y = 0.

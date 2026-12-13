@@ -310,7 +310,9 @@ export function startApp(view) {
   function placeFloats() {
     const rect = session.selectionRect();
     const { sel } = session.state;
-    const spots = !rect ? {} : sel.itemId ? itemButtons(rect, clearArea()) : session.state.tool === 'rooms' ? roomButtons(rect, clearArea()) : {};
+    // Things level with the top buttons can be seen between them.
+    const sight = { ...clearArea(), y0: 0 };
+    const spots = !rect ? {} : sel.itemId ? itemButtons(rect, clearArea(), sight) : session.state.tool === 'rooms' ? roomButtons(rect, clearArea()) : {};
     for (const [name, node] of Object.entries(floats)) {
       const p = spots[name];
       node.hidden = !p;
@@ -408,7 +410,7 @@ export function startApp(view) {
     // After turning the phone, the old zoom and position rarely suit the new shape.
     if (sideways !== innerWidth > innerHeight) {
       sideways = !sideways;
-      view.frameHouse();
+      session.reframe();
     }
     refresh();
     frame(0);

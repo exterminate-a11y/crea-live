@@ -8,12 +8,17 @@ import { startWalk, buildWorld, step } from '../model/walk.js';
 import { createPets, stepPets } from '../model/pets.js';
 import { itemKind } from '../model/catalog.js';
 import { ModelError } from '../model/errors.js';
-import { screenRect, mostVisible } from './overlay.js';
+import { screenRect, mostVisible, overlapArea } from './overlay.js';
 import { walkDelta, turn, capped } from './walkinput.js';
 import { WORDS } from './words.js';
 
 const HINT_LIMIT = 2;
 const REACH = 12; // cells an edge can travel in one drag; the model allows no bigger room
+
+// A room is close enough to furnish when it fills this share of the clear area, across or down, or when
+// its cells are this many pixels wide. Framing a room fills more than that, or reaches bigger cells.
+const CLOSE_SHARE = 0.7;
+const CLOSE_SCALE = 48;
 
 /** The model said no to this edit, as opposed to something being broken. */
 const refused = (e) => e instanceof ModelError && !e.code.startsWith('bad-');
@@ -40,6 +45,7 @@ export function createSession({
   let paintId = null; // null: leave the color as it is
   let patternId = null; // null: leave the pattern as it is
   let part = 'wall'; // wall | floor
+  let closeUp = null; // id of the room the app zoomed to, until the camera is moved again
   let drag = null; // { kind, id, dx, dz, next, ... }
   let walker = null;
   let world = null;
@@ -159,12 +165,47 @@ export function createSession({
     return { x: room.x + item.x, z: room.z + item.z };
   }
 
-  /** Brings the house into view when the given world rectangle is not completely in sight. */
-  function reveal(rect) {
-    const r = screenRect(view.toScreen, rect);
+  // --- camera moves made by the app ---
+
+  const onScreen = (rect) => screenRect(view.toScreen, rect);
+
+  function inSight(rect) {
+    const r = onScreen(rect);
     const a = clearArea();
-    if (r.x0 < a.x0 || r.x1 > a.x1 || r.y0 < a.y0 || r.y1 > a.y1) view.frameHouse();
-    showSelection();
+    return r.x0 >= a.x0 && r.x1 <= a.x1 && r.y0 >= a.y0 && r.y1 <= a.y1;
+  }
+
+  function showAll() {
+    closeUp = null;
+    view.frameHouse();
+  }
+
+  function zoomTo(roomId) {
+    closeUp = roomId;
+    view.frameRoom(roomId);
+  }
+
+  function drawnSmall(room) {
+    const r = onScreen(roomRect(room));
+    const a = clearArea();
+    const share = Math.max((r.x1 - r.x0) / (a.x1 - a.x0), (r.y1 - r.y0) / (a.y1 - a.y0));
+    return share < CLOSE_SHARE && view.buildScale() < CLOSE_SCALE;
+  }
+
+  /** Zooms to the room of the selected thing, unless it is close already and the thing is in sight. */
+  function comeClose() {
+    const room = targetRoom();
+    // A room may be larger than the screen, so seeing a part of it is enough.
+    const seen = sel.itemId
+      ? inSight(model.itemRect(house(), byId(house().items, sel.itemId)))
+      : overlapArea(onScreen(roomRect(room)), clearArea()) > 0;
+    if (!seen || drawnSmall(room)) zoomTo(room.id);
+  }
+
+  /** Suits the camera to a new screen shape. */
+  function reframe() {
+    if (closeUp && byId(house().rooms, closeUp)) zoomTo(closeUp);
+    else showAll();
   }
 
   // --- dragging ---
@@ -303,12 +344,14 @@ export function createSession({
   }
 
   function pan({ dx, dy, target, first }) {
+    closeUp = null;
     view.panBy(dx, dy);
     if (first && tool === 'rooms' && target?.roomId) hint(WORDS.tapThenDrag);
     onChange();
   }
 
   function pinch({ factor, x, y, dx, dy }) {
+    closeUp = null;
     if (dx || dy) view.panBy(dx, dy);
     if (factor !== 1) view.zoomBy(factor, x, y);
     onChange();
@@ -325,7 +368,8 @@ export function createSession({
     tool = 'rooms';
     sel = { roomId: r.id };
     commit(r.house);
-    reveal(roomRect(byId(house().rooms, r.id)));
+    if (closeUp || !inSight(roomRect(byId(house().rooms, r.id)))) showAll();
+    onChange();
   }
 
   /** The selected room, the room of the selected item, or the one filling most of the screen. */
@@ -352,7 +396,8 @@ export function createSession({
     tool = 'stuff';
     sel = { itemId: r.id };
     commit(r.house);
-    reveal(model.itemRect(house(), byId(house().items, r.id)));
+    comeClose();
+    onChange();
   }
 
   function removeSelected() {
@@ -400,10 +445,16 @@ export function createSession({
 
   function setTool(next) {
     dragCancel();
-    if (mode !== 'build' || next === tool) return;
-    tool = next;
-    if (tool === 'paint' || (tool === 'rooms' && sel?.itemId)) sel = null;
-    showSelection();
+    if (mode !== 'build') return;
+    if (next !== tool) {
+      tool = next;
+      if (tool === 'paint' || (tool === 'rooms' && sel?.itemId)) sel = null;
+      showSelection();
+    }
+    // Also when the tool was on already: a tap on an item switches to it without moving the camera.
+    if (tool === 'stuff' && sel) comeClose();
+    else if (tool === 'rooms' && closeUp) showAll();
+    onChange();
   }
 
   // --- walking ---
@@ -479,7 +530,7 @@ export function createSession({
   function start() {
     view.setMode('build');
     show();
-    if (house().rooms.length) view.frameHouse();
+    if (house().rooms.length) showAll();
     showSelection();
   }
 
@@ -497,7 +548,7 @@ export function createSession({
     setPaint(id) { paintId = id; onChange(); },
     setPattern(id) { patternId = id; onChange(); },
     setPart(p) { part = p; onChange(); },
-    enterWalk, exitWalk, look, walk, movePets, toggleTime, retrySave, targetRoom,
+    enterWalk, exitWalk, look, walk, movePets, toggleTime, retrySave, targetRoom, reframe,
     /** Saves edits that have not reached the store yet. */
     flush() { if (unsaved) { save(); onChange(); } },
     /** Screen rectangle of the selected thing while its buttons may show, else null. */

@@ -6,7 +6,11 @@ import { MAX_FRAME } from '../../src/ui/walkinput.js';
 import { WORDS } from '../../src/ui/words.js';
 import { createStore } from '../../src/model/store.js';
 import { ITEMS, PAINTS, PATTERNS, ROOM_TYPES } from '../../src/model/catalog.js';
+import { createHouse } from '../../src/model/house.js';
+import { toJSON } from '../../src/model/save.js';
+import { itemButtons, screenRect } from '../../src/ui/overlay.js';
 import { createHouseScene } from '../../src/view/scene.js';
+import { createBuildCamera, frame } from '../../src/view/camera.js';
 
 const WIDTH = 320;
 const HEIGHT = 496;
@@ -26,17 +30,39 @@ function memory(entries = {}) {
   };
 }
 
+/** A stand-in for the view's own close-ups, with the margins of the whole house. */
+function closeUps(scene, house, width, height) {
+  const buildScale = () => scene.toScreen(1, 0).x - scene.toScreen(0, 0).x;
+  return {
+    buildScale,
+    frameRoom(id) {
+      const want = Object.assign(createBuildCamera(), { width, height });
+      frame(want, [house().rooms.find((r) => r.id === id)]);
+      scene.zoomBy(want.scale / buildScale(), width / 2, height / 2);
+      const p = scene.toScreen(want.x, want.z);
+      scene.panBy(width / 2 - p.x, height / 2 - p.y);
+    },
+  };
+}
+
 // The real scene, camera and picking; only the drawing is missing.
-function rig({ storage = memory(), store = createStore(storage) } = {}) {
+function rig({ storage = memory(), store = createStore(storage), width = WIDTH, height = HEIGHT } = {}) {
   const scene = createHouseScene();
-  scene.setSize(WIDTH, HEIGHT);
+  scene.setSize(width, height);
   const previews = [];
   const modes = [];
   const busy = [];
   const times = [];
   const pets = [];
+  const moves = []; // camera moves: 'house', a room id, 'pan' or 'zoom'
+  const near = closeUps(scene, () => session.house, width, height);
   const view = {
     ...scene,
+    buildScale: near.buildScale,
+    frameHouse: () => { moves.push('house'); scene.frameHouse(); },
+    frameRoom: (id) => { moves.push(id); near.frameRoom(id); },
+    panBy: (...a) => { moves.push('pan'); scene.panBy(...a); },
+    zoomBy: (...a) => { moves.push('zoom'); scene.zoomBy(...a); },
     preview: (p) => { previews.push(p); scene.preview(p); },
     setMode: (m) => { modes.push(m); scene.setMode(m); },
     setBusy: (b) => busy.push(b),
@@ -48,7 +74,7 @@ function rig({ storage = memory(), store = createStore(storage) } = {}) {
   const errors = [];
   const session = createSession({
     view, store,
-    clearArea: () => ({ x0: 4, y0: 68, x1: WIDTH - 4, y1: HEIGHT - 4 }),
+    clearArea: () => ({ x0: 4, y0: 68, x1: width - 4, y1: height - 4 }),
     say: (t) => said.push(t), tell: (t) => told.push(t), report: (e) => errors.push(e),
   });
   session.start();
@@ -79,7 +105,7 @@ function rig({ storage = memory(), store = createStore(storage) } = {}) {
     return n;
   };
   return {
-    storage, session, view, g, previews, modes, busy, times, pets, said, told, errors, at, room, middle, item, swipe, drag, tap, steps,
+    storage, session, view, g, previews, modes, busy, times, pets, moves, said, told, errors, at, room, middle, item, swipe, drag, tap, steps,
     hold: () => timer?.(),
   };
 }
@@ -638,4 +664,263 @@ test('a pet problem is reported and does not stop the walk', () => {
   assert.equal(r.errors.length, 1);
   assert.equal(r.session.state.hasPets, false);
   assert.equal(r.session.state.mode, 'walk');
+});
+
+// --- coming close to furnish ---
+
+const SCREENS = [[320, 496], [375, 595], [667, 303]]; // the canvas of two phones upright and one on its side
+
+/** A saved house with rooms given as [x, z, w, d]. */
+function built(...rects) {
+  const rooms = rects.map(([x, z, w, d], i) => ({
+    id: `r${i + 1}`, type: 'living', x, z, w, d, wall: 'mint', floor: 'wood', wallPattern: 'plain', floorPattern: 'plain',
+  }));
+  return memory({ 'crea-live.house': toJSON({ ...createHouse(), nextId: rooms.length + 1, rooms }) });
+}
+const fiveRooms = () => built([0, 0, 6, 6], [6, 0, 6, 6], [12, 0, 6, 6], [0, 6, 6, 6], [6, 6, 6, 6]);
+
+/** A rig whose list of camera moves starts empty. */
+function ready(options) {
+  const r = rig(options);
+  r.moves.length = 0;
+  r.choose = (target) => r.session.gestures.tap({ target: { itemId: null, ...target } });
+  r.pinch = (factor, dx = 0, dy = 0) => {
+    r.session.gestures.pinch({ factor, x: 160, y: 280, dx, dy });
+    r.moves.length = 0;
+  };
+  /** The camera moves made by `act`. */
+  r.during = (act) => { r.moves.length = 0; act(); return [...r.moves]; };
+  return r;
+}
+const lastItem = (r) => r.session.house.items.at(-1);
+
+test('adding an item comes close to its room, so the item is drawn larger and completely in sight', () => {
+  for (const [width, height] of SCREENS.slice(0, 2)) {
+    const r = ready({ storage: fiveRooms(), width, height });
+    const far = r.view.buildScale();
+    r.choose({ roomId: 'r4' });
+    assert.deepEqual(r.during(() => r.session.addItem('lamp')), ['r4']);
+    assert.equal(lastItem(r).roomId, 'r4');
+    assert.ok(r.view.buildScale() > far * 2);
+    const rect = r.session.selectionRect();
+    assert.ok(rect.x0 >= 4 && rect.y0 >= 68 && rect.x1 <= width - 4 && rect.y1 <= height - 4);
+  }
+});
+
+test('adding more to a room that is close already leaves the camera alone', () => {
+  const r = ready({ storage: fiveRooms() });
+  r.session.addItem('lamp');
+  for (const kind of ['bed', 'sofa', 'lamp']) assert.deepEqual(r.during(() => r.session.addItem(kind)), [], kind);
+  r.pinch(0.9);
+  assert.deepEqual(r.during(() => r.session.addItem('lamp')), [], 'about as close');
+  r.pinch(0.6);
+  assert.equal(r.during(() => r.session.addItem('lamp')).length, 1, 'clearly smaller');
+});
+
+test('a player who is closer than the app would go stays there while the new item is in sight', () => {
+  const r = ready({ storage: fiveRooms() });
+  r.choose({ roomId: 'r1' });
+  r.session.addItem('lamp');
+  const p = r.session.selectionRect();
+  r.session.removeSelected();
+  // The same lamp comes back to the same spot.
+  r.session.gestures.pinch({ factor: 2, x: (p.x0 + p.x1) / 2, y: (p.y0 + p.y1) / 2, dx: 0, dy: 0 });
+  const close = r.view.buildScale();
+  r.choose({ roomId: 'r1' });
+  assert.deepEqual(r.during(() => r.session.addItem('lamp')), []);
+  assert.equal(r.view.buildScale(), close);
+  r.session.removeSelected();
+  r.choose({ roomId: 'r1' });
+  r.pinch(1, -300, 0);
+  assert.deepEqual(r.during(() => r.session.addItem('lamp')), ['r1'], 'out of sight');
+});
+
+test('a small room with large cells is close enough, however little of the screen it fills', () => {
+  const r = ready({ storage: built([0, 0, 3, 3], [3, 0, 12, 12]), width: 375, height: 595 });
+  r.choose({ roomId: 'r1' });
+  assert.deepEqual(r.during(() => r.session.addItem('lamp')), ['r1']);
+  r.pinch(1, 10, 10);
+  assert.deepEqual(r.during(() => r.session.addItem('lamp')), []);
+});
+
+test('the app never calls a room too small right after coming close to it', () => {
+  for (const [width, height] of SCREENS) for (let w = 3; w <= 12; w++) for (let d = 3; d <= 12; d++) {
+    const r = ready({ storage: built([0, 0, w, d], [w, 0, 12, 12], [w + 12, 0, 12, 12]), width, height });
+    r.pinch(0.5);
+    r.choose({ roomId: 'r1' });
+    assert.deepEqual(r.during(() => r.session.setTool('stuff')), ['r1'], `${w}x${d}`);
+    assert.deepEqual(r.during(() => r.session.setTool('stuff')), [], `${w}x${d} on ${width}x${height}`);
+  }
+});
+
+test('the furniture tool comes close to a selected room, but not when it is close already', () => {
+  const r = ready({ storage: fiveRooms() });
+  r.choose({ roomId: 'r5' });
+  assert.deepEqual(r.during(() => r.session.setTool('stuff')), ['r5']);
+  r.pinch(0.9);
+  r.session.setTool('rooms');
+  assert.deepEqual(r.during(() => r.session.setTool('stuff')), []);
+  r.session.setTool('rooms');
+  r.pinch(2);
+  assert.deepEqual(r.during(() => r.session.setTool('stuff')), [], 'closer, with a part of the room in sight');
+  r.session.setTool('rooms');
+  r.pinch(1, -700, 0);
+  r.pinch(1, -700, 0);
+  assert.deepEqual(r.during(() => r.session.setTool('stuff')), ['r5'], 'out of sight');
+});
+
+test('the furniture tool comes close to a selected item, also when the tool is on already', () => {
+  const r = ready({ storage: fiveRooms() });
+  r.choose({ roomId: 'r2' });
+  r.session.addItem('lamp');
+  const itemId = lastItem(r).id;
+  r.session.setTool('rooms');
+  r.choose({ roomId: 'r2' });
+  assert.deepEqual(r.during(() => r.choose({ roomId: 'r2', itemId })), [], 'a tap does not move the camera');
+  assert.equal(r.session.state.tool, 'stuff');
+  assert.deepEqual(r.during(() => r.session.setTool('stuff')), ['r2']);
+  assert.deepEqual(r.during(() => r.session.setTool('stuff')), []);
+});
+
+test('with nothing selected the furniture tool leaves the camera alone', () => {
+  const r = ready({ storage: fiveRooms() });
+  assert.equal(r.session.state.sel, null);
+  assert.deepEqual(r.during(() => { r.session.setTool('stuff'); r.session.setTool('stuff'); }), []);
+});
+
+test('the room tool shows the whole house again after the app came close', () => {
+  const ways = {
+    'straight away': () => {},
+    'by way of paint': (r) => r.session.setTool('paint'),
+    'after a walk': (r) => { r.session.enterWalk(); r.session.exitWalk(); },
+    'after more furniture': (r) => r.session.addItem('lamp'),
+  };
+  for (const [name, way] of Object.entries(ways)) {
+    const r = ready({ storage: fiveRooms() });
+    const far = r.view.toScreen(0, 0);
+    r.session.addItem('lamp');
+    way(r);
+    assert.deepEqual(r.during(() => r.session.setTool('rooms')), ['house'], name);
+    const now = r.view.toScreen(0, 0);
+    assert.ok(Math.hypot(now.x - far.x, now.y - far.y) < 0.01, name);
+    assert.deepEqual(r.during(() => { r.session.setTool('paint'); r.session.setTool('rooms'); }), [], 'only once');
+  }
+});
+
+test('the room tool leaves the camera alone when the player moved it last', () => {
+  const moves = {
+    pan: (r) => r.session.gestures.pan({ dx: 20, dy: 0, target: {}, first: true }),
+    pinch: (r) => r.session.gestures.pinch({ factor: 1.1, x: 160, y: 280, dx: 0, dy: 0 }),
+    'two-finger slide': (r) => r.session.gestures.pinch({ factor: 1, x: 160, y: 280, dx: 20, dy: 0 }),
+  };
+  for (const [name, move] of Object.entries(moves)) {
+    const r = ready({ storage: fiveRooms() });
+    r.session.addItem('lamp');
+    move(r);
+    assert.deepEqual(r.during(() => r.session.setTool('rooms')), [], name);
+  }
+  const r = ready({ storage: fiveRooms() });
+  assert.deepEqual(r.during(() => { r.session.setTool('stuff'); r.session.setTool('rooms'); }), [], 'no zooming at all');
+});
+
+test('a new room ends in sight, with the whole house around it when the app had come close', () => {
+  const r = ready({ storage: fiveRooms() });
+  r.session.addItem('lamp');
+  const check = () => {
+    const rect = r.session.selectionRect();
+    assert.deepEqual(r.session.state.sel, { roomId: r.session.house.rooms.at(-1).id });
+    assert.ok(rect.x0 >= 4 && rect.y0 >= 68 && rect.x1 <= WIDTH - 4 && rect.y1 <= HEIGHT - 4);
+  };
+  assert.deepEqual(r.during(() => r.session.addRoom('bedroom')), ['house']);
+  check();
+  assert.deepEqual(r.during(() => { r.session.setTool('paint'); r.session.setTool('rooms'); }), []);
+  r.pinch(3);
+  assert.deepEqual(r.during(() => r.session.addRoom('bedroom')), ['house'], 'out of sight');
+  check();
+
+  // Here the new room fits beside the small one without moving the camera.
+  const small = ready({ storage: built([0, 0, 3, 3]), width: 2000, height: 2000 });
+  assert.deepEqual(small.during(() => small.session.addRoom('bedroom')), [], 'in sight already');
+  small.pinch(0.4);
+  small.session.addItem('lamp');
+  assert.deepEqual(small.during(() => small.session.addRoom('bedroom')), ['house'], 'in sight, but after a close-up');
+});
+
+test('taps, drags, walking, undo, redo, turning and deleting never move the camera', () => {
+  for (const close of [false, true]) {
+    const r = ready({ storage: fiveRooms() });
+    r.session.addItem('lamp');
+    const lamp = { roomId: lastItem(r).roomId, itemId: lastItem(r).id };
+    if (!close) r.session.setTool('rooms');
+    const { gestures } = r.session;
+    const acts = {
+      'tap a room': () => r.choose({ roomId: 'r3' }),
+      'tap an item': () => r.choose(lamp),
+      'tap it again': () => { r.choose(lamp); r.choose(lamp); },
+      'tap the grass': () => r.choose({ roomId: null }),
+      'hold a room': () => gestures.hold({ roomId: 'r2' }),
+      'drag a thing': () => {
+        r.session.gestures.tap({ target: lamp });
+        gestures.dragStart({ target: lamp, x: 100, y: 200 });
+        gestures.dragMove({ x: 300, y: 480 });
+        gestures.dragEnd();
+      },
+      'drop a drag': () => {
+        gestures.dragStart({ target: lamp, x: 100, y: 200 });
+        gestures.dragMove({ x: 300, y: 480 });
+        gestures.dragCancel();
+      },
+      turn: () => { r.choose(lamp); r.session.rotateSelected(); },
+      walk: () => { r.session.enterWalk(); r.session.walk({ x: 0, y: 1 }, 0.1); r.session.look(50, 0); r.session.setTool('rooms'); r.session.exitWalk(); },
+      'undo and redo': () => { while (r.session.state.canUndo) r.session.undo(); while (r.session.state.canRedo) r.session.redo(); },
+      delete: () => { r.choose(lamp); r.choose(lamp); r.session.removeSelected(); },
+    };
+    for (const [name, act] of Object.entries(acts)) assert.deepEqual(r.during(act), [], `${name}, ${close ? 'close' : 'far'}`);
+    assert.deepEqual(r.errors, []);
+  }
+});
+
+test('dragging a room or its side does not move the camera', () => {
+  const r = ready({ storage: fiveRooms() });
+  r.choose({ roomId: 'r5' });
+  const { gestures } = r.session;
+  for (const target of [{ roomId: 'r5' }, { handle: 'e' }]) {
+    assert.deepEqual(r.during(() => {
+      gestures.dragStart({ target, x: 160, y: 300 });
+      gestures.dragMove({ x: 230, y: 420 });
+      gestures.dragEnd();
+    }), []);
+  }
+});
+
+test('a new screen shape frames the room the app came close to, otherwise the house', () => {
+  const r = ready({ storage: fiveRooms() });
+  assert.deepEqual(r.during(() => r.session.reframe()), ['house'], 'never close');
+  r.choose({ roomId: 'r2' });
+  r.session.setTool('stuff');
+  assert.deepEqual(r.during(() => { r.session.reframe(); r.session.reframe(); }), ['r2', 'r2']);
+  assert.deepEqual(r.during(() => r.session.setTool('rooms')), ['house'], 'it still counts as a close-up');
+  assert.deepEqual(r.during(() => r.session.reframe()), ['house'], 'the whole house is shown');
+  r.session.setTool('stuff');
+  r.session.gestures.pan({ dx: 5, dy: 0 });
+  assert.deepEqual(r.during(() => r.session.reframe()), ['house'], 'the player moved on');
+  r.session.setTool('stuff');
+  r.session.setTool('rooms');
+  r.choose({ roomId: 'r2' });
+  r.session.setTool('stuff');
+  r.session.removeSelected();
+  assert.deepEqual(r.during(() => r.session.reframe()), ['house'], 'the room is gone');
+});
+
+test('after coming close every item has its turn and bin buttons, on each screen', () => {
+  for (const [width, height] of SCREENS) for (const [w, d] of [[3, 3], [8, 3], [3, 8], [6, 6], [8, 8], [12, 12]]) {
+    const r = ready({ storage: built([0, 0, w, d], [w, 0, 12, 12], [w + 12, 0, 12, 12]), width, height });
+    r.choose({ roomId: 'r1' });
+    r.session.setTool('stuff');
+    const area = { x0: 4, y0: 68, x1: width - 4, y1: height - 4 };
+    for (let x = 0; x <= w - 0.5; x += 0.5) for (let z = 0; z <= d - 0.5; z += 0.5) {
+      const spots = itemButtons(screenRect(r.view.toScreen, { x0: x, z0: z, x1: x + 0.5, z1: z + 0.5 }), area, { ...area, y0: 0 });
+      assert.deepEqual(Object.keys(spots), ['turn', 'bin'], `${w}x${d} on ${width}x${height} at ${x},${z}`);
+    }
+  }
 });

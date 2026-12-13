@@ -71,9 +71,12 @@ export function roomButtons(rect, bounds) {
   return place([['bin', right, upper], ['e', right, my], ['s', mx, lower], ['w', left, my], ['n', mx, upper]], bounds);
 }
 
-/** Centres for an item's turn and bin buttons: above it, or below when there is no space above. */
-export function itemButtons(rect, bounds) {
-  if (overlapArea(rect, bounds) <= 0) return {};
+/**
+ * Centres for an item's turn and bin buttons: above it, or below when there is no space above.
+ * `sight` is where an item can be seen. It may be larger than `bounds`, where the buttons have to stay.
+ */
+export function itemButtons(rect, bounds, sight = bounds) {
+  if (overlapArea(rect, sight) <= 0) return {};
   const half = R + 6;
   const mx = clamp((rect.x0 + rect.x1) / 2, bounds.x0 + half + R, bounds.x1 - half - R);
   const above = rect.y0 - OFF;

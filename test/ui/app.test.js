@@ -96,8 +96,11 @@ const walkers = [];
 const times = [];
 const pets = [];
 const busy = [];
+const closeUps = [];
 const view = {
   ...scene, resize() {}, render() {},
+  buildScale: () => scene.toScreen(1, 0).x - scene.toScreen(0, 0).x,
+  frameRoom: (id) => closeUps.push(id),
   setTime: (t) => times.push(t), setPets: (p) => pets.push(p), setBusy: (b) => busy.push(b),
   setWalker(w) { walkers.push(w); scene.setWalker(w); },
 };
@@ -236,6 +239,40 @@ test('turning the phone frames the house again; other size changes do not', () =
   view.frameHouse = frameHouse;
 });
 
+test('turning the phone after the app came close to a room frames that room again', () => {
+  let framed = 0;
+  const { frameHouse } = view;
+  view.frameHouse = () => { framed++; frameHouse(); };
+  const size = (w, h) => {
+    Object.assign(globalThis, { innerWidth: w, innerHeight: h });
+    win.dispatchEvent(new Event('resize'));
+  };
+  const walking = doc.body.dataset.mode === 'walk';
+  if (walking) click('Back to building');
+  click('Rooms');
+  view.zoomBy(0.5, 160, 250);
+  const p = middle();
+  finger('pointerdown', 1, p.x, p.y);
+  finger('pointerup', 1, p.x, p.y);
+  closeUps.length = 0;
+  framed = 0;
+  click('Furniture');
+  const { id } = saved().rooms[0];
+  assert.deepEqual(closeUps, [id]);
+  size(HEIGHT, WIDTH);
+  size(WIDTH, HEIGHT);
+  assert.deepEqual(closeUps, [id, id, id]);
+  assert.equal(framed, 0);
+  click('Rooms');
+  assert.equal(framed, 1);
+  size(HEIGHT, WIDTH);
+  size(WIDTH, HEIGHT);
+  assert.equal(closeUps.length, 3);
+  assert.equal(framed, 3);
+  view.frameHouse = frameHouse;
+  if (walking) click('Walk in my house');
+});
+
 test('a double tap on the way out does not press what appears under the finger', () => {
   const before = store.get('crea-live.house');
   click('Back to building');
@@ -275,6 +312,24 @@ test('furniture can be added, turned and deleted from the buttons', () => {
   assert.equal(saved().items[0].rot, 1);
   click('Delete');
   assert.equal(saved().items.length, 0);
+});
+
+test('furniture level with the top buttons still has its own buttons', () => {
+  click('Furniture');
+  click('Add furniture');
+  openGroup('live');
+  click('Lamp');
+  const [lamp] = saved().items;
+  const room = saved().rooms[0];
+  const p = view.toScreen(room.x + lamp.x, room.z + lamp.z);
+  view.panBy(0, 30 - p.y);
+  fire(win, 'resize');
+  const y = view.toScreen(room.x + lamp.x, room.z + lamp.z).y;
+  assert.ok(y < 50, 'above the clear area');
+  assert.equal(labelled('Turn').hidden, false);
+  click('Delete');
+  assert.equal(saved().items.length, 0);
+  view.frameHouse();
 });
 
 test('a tap still counts when the browser reports the touch end before the pointer up', () => {
