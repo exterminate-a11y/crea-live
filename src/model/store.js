@@ -1,90 +1,323 @@
-// Keeps the house in browser storage.
-import { fail, guard, ModelError } from './errors.js';
-import { asHouse } from './core.js';
+// Keeps houses in browser storage, each under its own key.
+//
+//   crea-live.house.<id>   "<made> <removed> <save>": its place in the list; 0000, or a higher number for
+//                          a house removed later; and the text from toJSON
+//   crea-live.open         the id of the house that was open last
+//   crea-live.house        the one house of the first releases; only read here
+//   crea-live.taken        fingerprints of the texts already taken over from that key
+//
+// Houses are found by looking through the keys, so there is no index that can get out of step.
+// Removing a house only changes its <removed> number, which takes no extra space.
+import { checkText, fail, guard, ModelError } from './errors.js';
+import { asHouse, MAX_ID, MAX_NAME } from './core.js';
 import { fromJSON, toJSON } from './save.js';
 
-const KEY = 'crea-live.house';
-const BACKUP_KEY = 'crea-live.backup';
-const MAX_BACKUPS = 100;
+const HOUSE = 'crea-live.house.';
+const OPEN = 'crea-live.open';
+const OLD = 'crea-live.house';
+const TAKEN = 'crea-live.taken';
+
+const keyOf = (id) => HOUSE + id;
+const checkId = (id) => checkText(id, 'The house id', MAX_ID);
 
 /**
- * A store over a localStorage-like object. Problems are reported as
- * 'damaged' (the save cannot be read), 'newer-save' (written by a newer app),
- * 'full' (no room left) or 'unavailable' (storage does not work); null means no problem.
+ * A store over a localStorage-like object with getItem, setItem, removeItem, key and length.
+ * Problems are reported as 'damaged' (the save cannot be read), 'newer-save' (written by a newer app),
+ * 'full' (no room left), 'unavailable' (storage does not work) or 'missing'; null means no problem.
  */
 export function createStore(storage) {
   guard('bad-argument', 'The storage', () => {
-    if (typeof storage?.getItem !== 'function' || typeof storage?.setItem !== 'function') {
-      fail('bad-argument', 'The storage must have getItem and setItem');
+    const methods = ['getItem', 'setItem', 'removeItem', 'key'];
+    // The value of length is not read yet: blocked storage may throw, which is reported later as a problem.
+    if (!methods.every((name) => typeof storage?.[name] === 'function') || !('length' in storage)) {
+      fail('bad-argument', 'The storage must have getItem, setItem, removeItem, key and length');
     }
   });
-  // The text this store last read or wrote as a good house. Anything else found in
-  // storage was put there without this store knowing, so it is backed up before a save.
-  let trusted = null;
+
+  // ---- Reading ----
+
+  function entryAt(id) {
+    const text = storage.getItem(keyOf(id));
+    return text == null ? null : unwrap(id, text);
+  }
+
+  /** Everything under a house key, removed houses too, in the order the houses were made. */
+  function stored() {
+    const { length } = storage;
+    if (!Number.isInteger(length)) throw new Error('The storage has no length');
+    const keys = Array.from({ length }, (_, n) => storage.key(n));
+    return keys
+      .filter((key) => key?.startsWith(HOUSE) && key.length > HOUSE.length && key.length <= HOUSE.length + MAX_ID)
+      .map((key) => entryAt(key.slice(HOUSE.length)))
+      .filter((entry) => entry !== null)
+      .sort(byAge);
+  }
+
+  /**
+   * The entry that the house under the old key has to become, or null when there is nothing new there.
+   * `stored` tells that the entry is in place and only the fingerprint is missing.
+   */
+  function pending() {
+    const save = storage.getItem(OLD);
+    if (save == null) return null;
+    const print = fingerprint(save);
+    const taken = (storage.getItem(TAKEN) ?? '').split(' ').filter(Boolean);
+    if (taken.includes(print)) return null;
+    const marks = [...taken, print].join(' ');
+    const entries = stored();
+    const { house } = read(save);
+    // For an unreadable save, or a house that went on differently here. The id follows from the text,
+    // so that a second try after a failure does not make a second house.
+    const ownId = `house-old-${print}`;
+    const done = entries.find((entry) => entry.save === save || entry.id === ownId);
+    if (done) return { entry: done, stored: true, marks };
+    if (house) {
+      // A house taken over before and not changed here since: the old key has a later state of it.
+      const earlier = entries.findLast((entry) =>
+        !entry.removed && taken.includes(fingerprint(entry.save)) && read(entry.save).house?.id === house.id);
+      if (earlier) return { entry: { ...earlier, save }, stored: false, marks };
+    }
+    const id = house && !entries.some((entry) => entry.id === house.id) ? house.id : ownId;
+    return { entry: { id, made: nextPlace(entries), removed: 0, save }, stored: false, marks };
+  }
+
+  /** The houses that are there, with one under the old key even when it cannot be taken over. */
+  function present() {
+    takeOver(write); // looking at the houses is no reason to give up the removed one
+    const old = pending();
+    let entries = stored();
+    if (old && !old.stored) entries = [...entries.filter(({ id }) => id !== old.entry.id), old.entry].sort(byAge);
+    return entries.filter((entry) => !entry.removed);
+  }
+
+  // ---- Writing ----
+
+  /** Some storage ignores writes without an error, so the text is read back. */
+  function write(key, text) {
+    storage.setItem(key, text);
+    if (storage.getItem(key) !== text) throw new Error('The storage did not keep the data');
+  }
+
+  /** Writes, giving up the removed house when that makes the room needed. `keep` is an id to leave alone. */
+  function put(key, text, keep) {
+    try {
+      write(key, text);
+    } catch (err) {
+      if (!isFull(err)) throw err;
+      const spare = stored().filter((entry) => entry.removed && entry.id !== keep && keyOf(entry.id) !== key);
+      if (!spare.length) throw err;
+      const back = () => spare.forEach((entry) => storage.setItem(keyOf(entry.id), entry.text));
+      back(); // throws when storage takes nothing at all, and then nothing is given up
+      try {
+        for (const entry of spare) storage.removeItem(keyOf(entry.id));
+        write(key, text);
+      } catch (again) {
+        quietly(back);
+        throw again;
+      }
+    }
+  }
+
+  /**
+   * Takes over the house under the old key, if there is a new one. When that fails, gives its id and the
+   * problem: until it is done that house must not change, or it could come back or appear twice.
+   * `store` is write or put, and `keep` as for put.
+   */
+  function takeOver(store, keep) {
+    const old = pending();
+    if (!old) return null;
+    const { entry } = old;
+    try {
+      if (!old.stored) store(keyOf(entry.id), wrap(entry), keep);
+      store(TAKEN, old.marks, keep);
+      return null;
+    } catch (err) {
+      return { id: entry.id, problem: problemOf(err) };
+    }
+  }
+
+  /** Changes an entry's <removed> number, or leaves it as it was. */
+  function setRemoved(entry, removed, keep) {
+    try {
+      put(keyOf(entry.id), wrap({ ...entry, removed }), keep);
+    } catch (err) {
+      quietly(() => storage.setItem(keyOf(entry.id), entry.text));
+      throw err;
+    }
+  }
+
+  /** A house that is stored is safe even if this fails, so a failure is not reported. */
+  function remember(id) {
+    quietly(() => {
+      if (storage.getItem(OPEN) !== id) write(OPEN, id);
+    });
+  }
+
+  const lastRemoved = () => stored().filter((entry) => entry.removed).sort((a, b) => a.removed - b.removed).at(-1);
 
   return Object.freeze({
-    /** `{ house, problem }`; both are null when nothing was saved. */
+    /**
+     * `{ house, problem }`: the house that was open last, or the newest one that can be read when that one
+     * is gone. Both are null when there are no houses.
+     */
     load() {
-      let text;
-      try {
-        text = storage.getItem(KEY);
-      } catch {
-        return { house: null, problem: 'unavailable' };
-      }
-      if (text == null) return { house: null, problem: null };
-      try {
-        const house = fromJSON(text);
-        trusted = text;
-        return { house, problem: null };
-      } catch (err) {
-        if (!(err instanceof ModelError)) throw err;
-        return { house: null, problem: err.code === 'newer-save' ? 'newer-save' : 'damaged' };
-      }
+      return attempt({ house: null }, () => {
+        const entries = present();
+        const open = storage.getItem(OPEN);
+        const chosen = entries.find((entry) => entry.id === open);
+        if (chosen) return read(chosen.save, chosen.id);
+        const all = entries.reverse().map((entry) => read(entry.save, entry.id));
+        return all.find(({ house }) => house) ?? all[0] ?? { house: null, problem: null };
+      });
     },
 
-    /** `{ ok, problem }`. The earlier save is only written over once any backup it needs is in place. */
+    /** `{ houses: [{ id, name, house, problem }], problem }`; `name` is null when it cannot be read. */
+    list() {
+      return attempt({ houses: [] }, () => ({
+        houses: present().map(({ id, save }) => {
+          const { house, problem } = read(save, id);
+          return { id, name: house ? house.name : nameIn(save), house, problem };
+        }),
+        problem: null,
+      }));
+    },
+
+    /** `{ house, problem }`. A house that can be read is the one `load` gives from now on. */
+    open(id) {
+      checkId(id);
+      return attempt({ house: null }, () => {
+        const entry = present().find((other) => other.id === id);
+        if (!entry) return { house: null, problem: 'missing' };
+        const result = read(entry.save, id);
+        if (result.house) remember(id);
+        return result;
+      });
+    },
+
+    /** `{ ok, problem }`. A save under the same id that cannot be read is not written over. */
     save(house) {
       const checked = asHouse(house);
-      const text = toJSON(checked);
-      try {
-        const old = storage.getItem(KEY);
-        if (old != null && old !== trusted && old !== text && !sameHouse(old, checked)) backUp(storage, old);
-        write(storage, KEY, text);
-      } catch (err) {
-        return { ok: false, problem: isFull(err) ? 'full' : 'unavailable' };
-      }
-      trusted = text;
-      return { ok: true, problem: null };
+      const { id } = checked;
+      const save = toJSON(checked);
+      return attempt({ ok: false }, () => {
+        const late = takeOver(put, id);
+        const old = entryAt(id);
+        // A new house waits as well, because the one that could not be taken over comes before it in the list.
+        if (late && (late.id === id || !old)) return { ok: false, problem: late.problem };
+        const { problem } = old ? read(old.save, id) : { problem: null };
+        if (problem) return { ok: false, problem };
+        put(keyOf(id), wrap({ made: old ? old.made : nextPlace(stored()), removed: 0, save }), late?.id);
+        remember(id);
+        return { ok: true, problem: null };
+      });
+    },
+
+    /** `{ ok, problem }`. The house stays stored as the last removed one; the one before it is dropped. */
+    remove(id) {
+      checkId(id);
+      return attempt({ ok: false }, () => {
+        const late = takeOver(put, id);
+        if (late?.id === id) return { ok: false, problem: late.problem };
+        const entries = stored();
+        const entry = entries.find((other) => other.id === id && !other.removed);
+        if (!entry) return { ok: false, problem: 'missing' };
+        setRemoved(entry, 1 + Math.max(...entries.map((other) => other.removed)), late?.id);
+        // One that stays, here or because storage fails, is dropped with the next removal.
+        const before = late ? [] : entries.filter((other) => other.removed);
+        for (const other of before) quietly(() => storage.removeItem(keyOf(other.id)));
+        return { ok: true, problem: null };
+      });
+    },
+
+    /** `{ id, name, house }` of the last removed house, or null. */
+    removed() {
+      return attempt(null, () => {
+        const entry = lastRemoved();
+        if (!entry) return null;
+        const { house } = read(entry.save, entry.id);
+        return { id: entry.id, name: house ? house.name : nameIn(entry.save), house };
+      });
+    },
+
+    /** `{ ok, problem, id }`: puts the last removed house back in its old place in the list. */
+    restore() {
+      return attempt({ ok: false, id: null }, () => {
+        const late = takeOver(put, lastRemoved()?.id);
+        const entry = lastRemoved();
+        if (!entry) return { ok: false, problem: 'missing', id: null };
+        // The waiting house may be a later state of this one, and would then be written over it.
+        if (late) return { ok: false, problem: late.problem, id: null };
+        setRemoved(entry, 0);
+        return { ok: true, problem: null, id: entry.id };
+      });
     },
   });
 }
 
-/** Whether saved text is an earlier state of this very house, such as one saved from another tab. */
-function sameHouse(text, house) {
+/** Runs `work`; when storage fails, gives `failed` with the problem added, or just null. */
+function attempt(failed, work) {
   try {
-    return fromJSON(text).id === house.id;
+    return work();
+  } catch (err) {
+    return failed && { ...failed, problem: problemOf(err) };
+  }
+}
+
+function quietly(work) {
+  try {
+    work();
   } catch {
-    return false;
+    // The caller has nothing better to do.
   }
 }
 
-/** Copies text to the first free backup key, so older backups stay. */
-function backUp(storage, text) {
-  for (let n = 1; n <= MAX_BACKUPS; n++) {
-    const key = n === 1 ? BACKUP_KEY : `${BACKUP_KEY}.${n}`;
-    const taken = storage.getItem(key);
-    if (taken === text) return;
-    if (taken == null) return write(storage, key, text);
+const isFull = (err) => err?.name === 'QuotaExceededError' || err?.name === 'NS_ERROR_DOM_QUOTA_REACHED';
+const problemOf = (err) => (isFull(err) ? 'full' : 'unavailable');
+
+// ---- Entries ----
+
+const byAge = (a, b) => a.made - b.made || (a.id < b.id ? -1 : 1);
+const nextPlace = (entries) => 1 + Math.max(0, ...entries.map((entry) => entry.made));
+
+// <removed> always has four digits, so that removing a house does not make its text longer.
+const wrap = ({ made, removed, save }) => `${made} ${String(removed).padStart(4, '0')} ${save}`;
+
+/** Text without the two numbers in front is taken as a save, so that it is still found. */
+function unwrap(id, text) {
+  const [front, made, removed] = /^(\d{1,15}) (\d{4,15}) /.exec(text) ?? ['', 0, 0];
+  return { id, text, made: Number(made), removed: Number(removed), save: text.slice(front.length) };
+}
+
+/** `{ house, problem }`. With an id, the house gets that one: the key decides, not the text. */
+function read(save, id) {
+  try {
+    const house = fromJSON(save);
+    return { house: id == null || house.id === id ? house : asHouse({ ...house, id }), problem: null };
+  } catch (err) {
+    if (!(err instanceof ModelError)) throw err;
+    return { house: null, problem: err.code === 'newer-save' ? 'newer-save' : 'damaged' };
   }
-  throw new Error('All backup keys are taken');
 }
 
-/** Some storage ignores writes without an error, so the text is read back. */
-function write(storage, key, text) {
-  storage.setItem(key, text);
-  if (storage.getItem(key) !== text) throw new Error('The storage did not keep the data');
+/** The name in a save that cannot be read as a house, if that much can be made out. */
+function nameIn(save) {
+  try {
+    return checkText(JSON.parse(save).name, 'The house name', MAX_NAME);
+  } catch {
+    return null;
+  }
 }
 
-function isFull(err) {
-  return err?.name === 'QuotaExceededError' || err?.name === 'NS_ERROR_DOM_QUOTA_REACHED';
+/** A short text that differs for different saves: its length and a 53-bit hash (cyrb53). */
+function fingerprint(text) {
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    a = Math.imul(a ^ unit, 2654435761);
+    b = Math.imul(b ^ unit, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return `${text.length.toString(36)}-${(4294967296 * (2097151 & b) + (a >>> 0)).toString(36)}`;
 }

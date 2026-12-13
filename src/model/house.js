@@ -4,7 +4,7 @@ import { fail, guard, checkInteger, checkNumber, checkText, readOptions } from '
 import { ITEMS, itemKind, paint, pattern, roomType } from './catalog.js';
 import {
   asHouse, clearZone, doorBetween, doorsOf, findDoors, halfSize, insideRoom, localRect, localZones, overlaps, roomRect, sameLayer,
-  seal, worldRect, DOOR_SHARE, LIMIT, MAX_SIZE, MIN_SIZE, VERSION, WALL_T,
+  seal, worldRect, DOOR_SHARE, LIMIT, MAX_ID, MAX_NAME, MAX_SIZE, MIN_SIZE, VERSION, WALL_T,
 } from './core.js';
 
 /** A room is pulled to a doorway spot up to this much further away than the nearest free spot. */
@@ -26,12 +26,29 @@ const spread = (list) => [...new Set(list)];
 /** An empty house. `id` is made up and `name` is "My house" when not given. */
 export function createHouse(options) {
   const { id = newHouseId(), name = 'My house' } = readOptions(options, ['id', 'name'], 'The house options');
-  checkText(id, 'The house id', 100);
-  checkText(name, 'The house name', 100);
+  checkText(id, 'The house id', MAX_ID);
+  checkText(name, 'The house name', MAX_NAME);
   return seal({ version: VERSION, id, name, nextId: 1, rooms: [], items: [] });
 }
 
 const newHouseId = () => `house-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+/** The same house under a new id, so that both can be kept. */
+export const copyHouse = (house) => seal({ ...asHouse(house), id: newHouseId() });
+
+/** Longest name a player can give, in characters as they look on the screen. */
+const NAME_LENGTH = 24;
+
+/** Gives the house another name, without the spaces around it. */
+export function renameHouse(house, name) {
+  const base = asHouse(house);
+  const trimmed = typeof name === 'string' ? name.trim() : '';
+  const length = [...new Intl.Segmenter().segment(trimmed)].length;
+  if (length < 1 || length > NAME_LENGTH || trimmed.length > MAX_NAME) {
+    fail('bad-argument', `The house name must be text of 1 to ${NAME_LENGTH} characters`);
+  }
+  return trimmed === base.name ? base : seal({ ...base, name: trimmed });
+}
 
 // ---- Rooms ----
 

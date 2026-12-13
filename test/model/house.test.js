@@ -597,3 +597,51 @@ test('dragging in a mansion fits easily in a frame', () => {
   // Generous, so that a busy computer does not fail it; typical times are well under 1 ms.
   assert.ok((performance.now() - start) / 400 < 8);
 });
+
+test('a house can be renamed, with a character counted the way it looks', () => {
+  const house = plan([[0, 0, 4, 4]]);
+  const same = (name, expected = name) => {
+    const next = h.renameHouse(house, name);
+    assert.deepEqual(next, { ...house, name: expected });
+    assert.deepEqual(fromJSON(toJSON(next)), next);
+    assert.equal(h.renameHouse(next, name), next, 'the same name changes nothing');
+  };
+  same('Villa');
+  same('  Big  house \n', 'Big  house');
+  // One character each: a letter, one with a separate accent, emoji, a skin tone, a flag, joined people.
+  const single = ['x', 'e\u0301', '\u{1F3E0}', '\u{1F44D}\u{1F3FD}', '\u{1F1F3}\u{1F1F1}',
+    '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}',
+    '\u{1F469}\u{1F3FB}\u200D\u2764\uFE0F\u200D\u{1F48B}\u200D\u{1F468}\u{1F3FF}'];
+  for (const one of single) {
+    same(one);
+    same(one.repeat(24));
+    assert.throws(() => h.renameHouse(house, one.repeat(25)), (err) => err.code === 'bad-argument');
+  }
+  // One character on the screen, but endless accents on it.
+  assert.throws(() => h.renameHouse(house, `e${'\u0301'.repeat(600)}`), (err) => err.code === 'bad-argument');
+  for (const name of ['', '   ', '\n', null, undefined, 0, 12, Symbol('s'), ['Villa'], new String('Villa')]) {
+    assert.throws(() => h.renameHouse(house, name), (err) => err.name === 'ModelError' && err.code === 'bad-argument');
+  }
+});
+
+test('a house that already has a longer name keeps opening and can be edited', () => {
+  const name = 'A very long name from before there was a limit for players. '.repeat(2).slice(0, 100);
+  const house = { ...plan([[0, 0, 4, 4]]), name };
+  assert.equal(fromJSON(JSON.stringify(house)).name, name);
+  assert.equal(h.addItem(house, 'lamp', 'r1').house.name, name);
+  assert.equal(h.renameHouse(house, 'Short').name, 'Short');
+});
+
+test('a copy is the same house under an id of its own', () => {
+  const seen = new Set();
+  for (let seed = 1; seed <= 30; seed++) {
+    const house = randomHouse(random(seed), seed % 6, seed % 6 ? 8 : 0);
+    const before = structuredClone(house);
+    const copy = h.copyHouse(house);
+    assert.deepEqual({ ...copy, id: house.id }, before);
+    assert.deepEqual(house, before);
+    assert.deepEqual(fromJSON(toJSON(copy)), copy);
+    seen.add(house.id).add(copy.id).add(h.copyHouse(copy).id);
+  }
+  assert.equal(seen.size, 61, 'every copy has an id of its own');
+});

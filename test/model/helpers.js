@@ -130,3 +130,26 @@ export function plan(rooms, items = []) {
     items: items.map(([kind, room, x, z, rot = 0], i) => ({ id: `i${i + 101}`, kind, roomId: `r${room}`, x, z, rot })),
   };
 }
+
+/** Stands in for localStorage. `data` holds the texts; at most `quota` UTF-16 units of keys and texts fit. */
+export function memory(entries = {}, quota = Infinity) {
+  const data = new Map(Object.entries(entries));
+  const used = () => [...data].reduce((sum, [key, text]) => sum + key.length + text.length, 0);
+  return {
+    data,
+    used,
+    setQuota: (units) => void (quota = units),
+    getItem: (key) => data.get(key) ?? null,
+    setItem(key, value) {
+      const text = String(value);
+      const now = data.has(key) ? key.length + data.get(key).length : 0;
+      if (used() - now + key.length + text.length > quota) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' });
+      data.set(key, text);
+    },
+    removeItem: (key) => void data.delete(key),
+    key: (n) => [...data.keys()][n] ?? null,
+    get length() {
+      return data.size;
+    },
+  };
+}
