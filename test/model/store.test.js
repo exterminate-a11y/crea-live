@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fromJSON, toJSON } from '../../src/model/save.js';
 import { createStore } from '../../src/model/store.js';
+import { createStore as createFirstStore } from './fixtures/first-store.js';
 import { memory, plan, random, randomEdit, randomHouse } from './helpers.js';
 
 const OLD = 'crea-live.house';
@@ -362,6 +363,71 @@ test('an old house that does not fit is shown, and the others can still be chang
   assert.equal(storage.data.get(OLD), released);
 });
 
+/** What the first public version puts under other keys than the one for its house, by using its own store. */
+function putAside(storage, work) {
+  const keys = new Set();
+  const { setItem } = storage;
+  storage.setItem = (key, text) => {
+    if (key !== OLD) keys.add(key);
+    setItem(key, text);
+  };
+  work(createFirstStore(storage));
+  storage.setItem = setItem;
+  return keys;
+}
+
+test('everything the first public version can put aside is found, as it was, and not touched', () => {
+  const storage = memory();
+  const kept = [];
+  const keys = putAside(storage, (store) => {
+    // Another house, a broken text and one from a newer app are in its way, and then two versions of one house.
+    for (const save of ['{oops', newer, toJSON({ ...a, name: 'In the way' })]) {
+      storage.data.set(OLD, save);
+      assert.equal(store.save(b).ok, true);
+      kept.push(save);
+    }
+    for (let n = kept.length + 1; store.setAside({ ...c, name: `Copy ${n}` }).ok; n++) kept.push(toJSON({ ...c, name: `Copy ${n}` }));
+    const theirs = toJSON(changed(b, 'Theirs'));
+    storage.data.set(OLD, theirs);
+    assert.equal(store.save(b).ok, true);
+    kept.push(theirs);
+  });
+  assert.equal(keys.size, 101, 'it has no more places');
+  assert.deepEqual([...keys].map((key) => storage.data.get(key)), kept);
+  const before = [...keys].map((key) => [key, storage.data.get(key)]);
+  const store = createStore(storage);
+  const { copies, problem } = store.older();
+  assert.equal(problem, null);
+  assert.deepEqual(copies.map(({ save }) => save), kept);
+  assert.deepEqual(copies[0], { save: '{oops', name: null, house: null, problem: 'damaged' });
+  assert.deepEqual(copies[1], { save: newer, name: 'From the future', house: null, problem: 'newer-save' });
+  assert.deepEqual(copies[2], { save: kept[2], name: 'In the way', house: { ...a, name: 'In the way' }, problem: null });
+  assert.deepEqual(houses(storage), [b], 'nothing is taken over by itself');
+  store.save(c);
+  store.remove('c');
+  for (const [key, text] of before) assert.equal(storage.data.get(key), text, key);
+});
+
+test('an older copy is left out while the same is in the list, and shown once', () => {
+  const storage = filled(a, b);
+  const turned = (part) => Object.fromEntries(Object.entries(part).reverse());
+  const same = JSON.stringify({ ...turned(a), id: 'other', nextId: a.nextId + 3, rooms: a.rooms.map(turned), items: a.items.map(turned) });
+  storage.data.set(keyOf('broken'), '5 0000 {broken');
+  for (const [n, save] of [same, toJSON(c), '{oops', '{oops', JSON.stringify({ ...c, id: 'again' }), '{broken'].entries()) {
+    storage.data.set(`crea-live.backup${n ? `.${n + 1}` : ''}`, save);
+  }
+  const shown = () => createStore(storage).older().copies.map(({ save }) => save);
+  assert.deepEqual(shown(), [toJSON(c), '{oops']);
+  edit(createStore(storage), changed(a));
+  assert.deepEqual(shown(), [same, toJSON(c), '{oops'], 'the house in the list is another one now');
+  createStore(storage).save(c);
+  assert.deepEqual(shown(), [same, '{oops']);
+  createStore(storage).remove('c');
+  assert.deepEqual(shown(), [same, toJSON(c), '{oops'], 'a removed house is not in the list');
+  for (const key of ['crea-live.backup.1', 'crea-live.backup.101', 'crea-live.backups', 'crea-live.backup.other']) storage.data.set(key, toJSON(d));
+  assert.equal(shown().length, 3, 'keys that version does not use');
+});
+
 // ---- Storage that fails ----
 
 test('blocked storage gives a problem from every method', () => {
@@ -376,6 +442,7 @@ test('blocked storage gives a problem from every method', () => {
   assert.deepEqual(store.remove('a'), { ok: false, problem });
   assert.deepEqual(store.restore(), { ok: false, problem, id: null });
   assert.deepEqual(store.add(a), { ok: false, problem, id: null });
+  assert.deepEqual(store.older(), { copies: [], problem });
   assert.equal(store.removed(), null);
   for (const length of [undefined, NaN, '1']) assert.deepEqual(createStore({ ...ignoring, length }).list(), { houses: [], problem });
   for (const storage of [blocked, ignoring, { ...ignoring, length: undefined }]) assert.deepEqual(createStore(storage).save(a), { ok: false, problem });
@@ -716,6 +783,7 @@ test('whichever call to the storage fails, no house is lost, doubled or hidden',
       load: [(store) => store.load()],
       list: [(store) => store.list()],
       removed: [(store) => store.removed()],
+      older: [(store) => store.older()],
       restore: [(store) => store.restore()],
       'save new': [(store) => store.save({ ...a, id: 'brand-new' }), 'brand-new'],
     };

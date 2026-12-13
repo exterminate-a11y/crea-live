@@ -694,6 +694,163 @@ test('when the storage cannot be read the house stays on the screen, and a store
   assert.ok(errors.length > 0);
 });
 
+// --- a start without storage ---
+
+/** Tabs as in `tabs`, and one more that was opened while the storage could not be read. */
+function lateTab() {
+  const [storage, other] = tabs(1);
+  const before = [...storage.data];
+  storage.fails = 'blocked';
+  const a = openTab(storage);
+  assert.deepEqual([a.told, a.session.house.rooms.length, a.session.state.saveOk], [[WORDS.load.unavailable], 0, false]);
+  a.session.catchUp();
+  assert.equal(a.told.length, 1, 'told once');
+  a.told.length = 0;
+  return [storage, a, before, other];
+}
+
+test('after a start without storage the house from last time comes back as soon as it can be read', () => {
+  for (const [name, act] of Object.entries({ 'shown again': (s) => s.catchUp(), 'the warning button': (s) => s.retrySave() })) {
+    const [storage, a, before] = lateTab();
+    storage.fails = null;
+    act(a.session);
+    const mine = fromJSON(toJSON(home('mine', 'Mine', 'bedroom')));
+    assert.deepEqual(a.session.house, mine, name);
+    assert.equal(a.drawn, a.session.house);
+    assert.deepEqual([a.session.state.saveOk, a.session.state.canUndo, a.moves.at(-1), a.letGo], [true, false, 'house', 1]);
+    assert.deepEqual([a.told, a.said.at(-1)], [[], WORDS.isBack]);
+    assert.deepEqual([...storage.data], before, 'nothing is written');
+    a.session.catchUp();
+    a.session.flush();
+    assert.deepEqual([[...storage.data], a.letGo], [before, 1], 'once');
+    a.session.addRoom('living');
+    assert.deepEqual(openTab(storage).session.house, a.session.house, 'after a reload');
+    assert.deepEqual(homes(storage).map((h) => h.name), ['Other', 'Mine']);
+  }
+});
+
+test('tapping the warning button before anything is built neither saves nor counts as building', () => {
+  const [storage, a, before] = lateTab();
+  assert.equal(a.session.retrySave(), false);
+  assert.deepEqual(a.told, [WORDS.load.unavailable], 'the tap is answered');
+  storage.fails = null;
+  a.session.catchUp();
+  assert.equal(a.session.house.id, 'mine');
+  assert.deepEqual([...storage.data], before);
+});
+
+test('what was built after a start without storage stays on the screen and becomes a house of its own', () => {
+  const ways = {
+    'shown again': (s) => s.catchUp(),
+    'left, also without being shown again': (s) => s.flush(),
+    'the next change': (s) => s.addRoom('kitchen'),
+    'the warning button': (s) => s.retrySave(),
+    'the end of a walk': (s) => { s.enterWalk(); s.catchUp(); assert.equal(s.state.saveOk, false, 'not during the walk'); s.exitWalk(); },
+  };
+  for (const [name, act] of Object.entries(ways)) {
+    const [storage, a] = lateTab();
+    a.session.addRoom('bathroom');
+    assert.deepEqual(a.told, [], 'it was told at the start');
+    const { house } = a.session;
+    storage.fails = null;
+    act(a.session);
+    assert.deepEqual(a.session.house.rooms[0], house.rooms[0], name);
+    assert.equal(a.session.house.id, house.id);
+    assert.equal(a.session.state.canUndo, true);
+    assert.deepEqual([a.told, a.session.state.saveOk], [[WORDS.othersHere], true], name);
+    assert.deepEqual(homes(storage).map((h) => h.name), ['Other', 'Mine', house.name]);
+    const again = openTab(storage);
+    assert.deepEqual([again.session.house, again.told], [a.session.house, []], 'after a reload');
+    again.session.openHouse('mine');
+    assert.equal(again.session.house.rooms.length, 1);
+  }
+});
+
+test('the first change itself is kept when the storage works again just before it', () => {
+  for (const change of [(s) => s.addRoom('bathroom'), (s) => s.renameHouse(s.house.id, 'Castle')]) {
+    const [storage, a, before] = lateTab();
+    storage.fails = null;
+    const { id } = a.session.house;
+    change(a.session);
+    assert.equal(a.session.house.id, id);
+    assert.deepEqual(a.told, [WORDS.othersHere]);
+    const all = homes(storage);
+    assert.deepEqual(all[2], a.session.house);
+    assert.equal(all.length, 3);
+    for (const [key, text] of before) if (key !== 'crea-live.open') assert.equal(storage.data.get(key), text);
+  }
+});
+
+test('a drag goes on undisturbed when the storage works again', () => {
+  const [storage, a] = lateTab();
+  a.session.addRoom('bathroom');
+  a.session.gestures.dragStart({ target: { handle: 'e' }, x: 160, y: 250 });
+  a.session.gestures.dragMove({ x: 170, y: 250 });
+  storage.fails = null;
+  a.session.catchUp();
+  assert.deepEqual([a.session.state.dragging, a.letGo], ['size', 0]);
+  const { w } = a.session.house.rooms[0];
+  a.session.gestures.dragMove({ x: 184, y: 250 });
+  a.session.gestures.dragEnd();
+  assert.equal(a.session.house.rooms[0].w, w + 3);
+  assert.deepEqual(homes(storage)[2], a.session.house);
+});
+
+test('after a start without storage a house opened or made by the player is not replaced later', () => {
+  const [storage, a] = lateTab();
+  storage.fails = null;
+  a.session.openHouse('other');
+  a.session.catchUp();
+  assert.deepEqual([a.letGo, a.said], [0, []]);
+  a.session.addRoom('bathroom');
+  a.session.catchUp();
+  assert.deepEqual([a.session.house.id, a.session.state.canUndo], ['other', true]);
+  const [second, b] = lateTab();
+  second.fails = null;
+  b.session.openCopy(toJSON(home('file', 'File', 'bedroom')));
+  b.session.catchUp();
+  assert.deepEqual([b.session.house.id, b.letGo], ['file', 0]);
+});
+
+test('when there turns out to be nothing, or nothing that can be read, the empty house stays and that is told', () => {
+  for (const [spoilt, words] of [[null, []], ['{oops', [WORDS.load.damaged]], [NEWER, [WORDS.load['newer-save']]]]) {
+    const [storage, a] = lateTab();
+    storage.fails = null;
+    if (spoilt) for (const id of ['mine', 'other']) spoil(storage, id, spoilt);
+    else clear(storage);
+    a.session.catchUp();
+    assert.deepEqual([a.session.house.rooms.length, a.session.state.saveOk, a.told], [0, true, words]);
+    assert.equal(a.session.house.name, spoilt ? 'House 2' : 'My house');
+    a.session.catchUp();
+    assert.equal(a.told.length, words.length, 'once');
+    a.told.length = 0;
+    a.session.addRoom('bedroom');
+    assert.deepEqual(a.told, [], 'there is no other house to mention');
+  }
+  const [storage, a] = lateTab();
+  a.session.addRoom('bedroom');
+  clear(storage);
+  storage.fails = null;
+  a.session.catchUp();
+  assert.deepEqual([homes(storage), a.told], [[a.session.house], []], 'nor after building first');
+});
+
+test('when the storage can be read but has no space, what was built stays marked and the houses stay', () => {
+  const [storage, a, before] = lateTab();
+  a.session.addRoom('bathroom');
+  const { house } = a.session;
+  storage.fails = 'full';
+  a.session.catchUp();
+  a.session.catchUp();
+  assert.deepEqual([a.session.house, a.session.state.saveOk, a.told], [house, false, []], 'it was told at the start');
+  a.session.retrySave();
+  assert.deepEqual(a.told, [WORDS.save.fullHelp]);
+  assert.deepEqual([...storage.data], before);
+  storage.fails = null;
+  a.session.catchUp();
+  assert.deepEqual([a.session.state.saveOk, homes(storage)[2]], [true, house]);
+});
+
 // --- the first app ---
 
 const released = readFileSync(new URL('../model/fixtures/save-v1.json', import.meta.url), 'utf8');
@@ -719,7 +876,7 @@ test('what a tab of the first app stores comes into the tab that has that house,
 
 // --- long random play ---
 
-const SEEDS = Number(process.env.PLAY_SEEDS ?? 60);
+const SEEDS = Number(process.env.PLAY_SEEDS ?? 120);
 const FIRST_SEED = Number(process.env.PLAY_FROM ?? 1);
 const STEPS = 80;
 const THEIRS = { 'other-app.data': 'x', 'crea-live.backup': '{a', 'crea-live.backup.other-tab': 'b' };
@@ -942,6 +1099,7 @@ function play(seed, counts) {
       const entry = entriesIn(storage).find((e) => e.id === t.session.house.id);
       const inList = listed(memory(Object.fromEntries(storage.data))).find((h) => h.id === t.session.house.id)?.house;
       if (!wait(t) && t.session.state.saveOk && (entry || t.session.state.canUndo)) assert.equal(inList && looks(inList), screen(t), `${label}: shows something else`);
+      if (t.blank === t.session.house && !entry) assert.ok(!listed(storage).some(({ house }) => house), `${label}: does not show the houses there are`);
       if (entry?.removed && !wait(t)) assert.equal(t.session.state.saveOk, false, label);
     }
     for (const other of [...open, t]) {
@@ -950,7 +1108,12 @@ function play(seed, counts) {
     }
     if (t.told.length > texts) counts.messages = (counts.messages ?? 0) + 1;
     if (open.length < size) {
+      if (rng.next() < 0.3) storage.fails = 'blocked';
       const fresh = openTab(storage);
+      if (storage.fails === 'blocked') {
+        counts['opened without storage'] = (counts['opened without storage'] ?? 0) + 1;
+        fresh.blank = fresh.session.house;
+      }
       open.push(fresh);
       everyTab.add(fresh);
     }

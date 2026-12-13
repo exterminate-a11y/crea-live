@@ -6,6 +6,7 @@
 //   crea-live.open         the id of the house that was open last
 //   crea-live.house        the one house of the first releases; only read here
 //   crea-live.taken        fingerprints of the texts already taken over from that key
+//   crea-live.backup...    saves the first releases put aside; only read here, see OLDER
 //
 // Houses are found by looking through the keys, so there is no index that can get out of step.
 // Removing a house only changes its <removed> number, which takes no extra space.
@@ -22,6 +23,8 @@ const OPEN = 'crea-live.open';
 const OLD = 'crea-live.house';
 const TAKEN = 'crea-live.taken';
 const GONE = 'gone';
+// Every key under which the first releases put a save that was in the way of another one.
+const OLDER = ['', ...Array.from({ length: 99 }, (_, n) => `.${n + 2}`), '.other-tab'].map((end) => `crea-live.backup${end}`);
 const MAX_GONE = 50; // a tab that still shows a house from before these takes it for lost and stores it again
 
 const keyOf = (id) => HOUSE + id;
@@ -260,6 +263,27 @@ export function createStore(storage) {
       }));
     },
 
+    /**
+     * `{ copies: [{ save, name, house, problem }], problem }`: what the first releases put aside, with the text
+     * in `save` and the rest as in `list()`. One that is the same as a house in the list or as an earlier one is
+     * left out.
+     */
+    older() {
+      return attempt({ copies: [] }, () => {
+        const known = new Set(present().map(({ save }) => lookOf(save, read(save).house)));
+        const copies = [];
+        for (const key of OLDER) {
+          const save = storage.getItem(key);
+          if (save == null) continue;
+          const { house, problem } = read(save);
+          const look = lookOf(save, house);
+          if (!known.has(look)) copies.push({ save, name: house ? house.name : nameIn(save), house, problem });
+          known.add(look);
+        }
+        return { copies, problem: null };
+      });
+    },
+
     /** `{ house, problem }`. A house that can be read is the one `load` gives from now on. */
     open(id) {
       checkId(id);
@@ -433,6 +457,9 @@ const canReturn = (entry) => entry.removed > 0 && entry.save !== GONE;
 
 /** What makes two houses the same for a player: everything but the id and the number for the next part. */
 const contentOf = ({ name, rooms, items }) => JSON.stringify([name, rooms, items]);
+
+/** What makes two saves the same for a player; for one that cannot be read that is its text. */
+const lookOf = (save, house) => (house ? contentOf(house) : save);
 
 function holds(entry, content) {
   const { house } = read(entry.save);

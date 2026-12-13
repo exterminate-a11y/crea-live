@@ -6,24 +6,26 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = await realpath(path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
-const offline = process.argv.includes('--offline');
-const port = Number(process.env.PORT ?? (offline ? 8081 : 8080));
-const host = process.argv.includes('--lan') ? '0.0.0.0' : '127.0.0.1';
 // Only what the app needs is served, so --lan never exposes the rest of the folder.
-const PUBLIC = new Set(['index.html', 'css', 'src', 'vendor', 'icons', 'manifest.webmanifest']);
-if (offline) PUBLIC.add('sw.js');
+const PUBLIC = ['index.html', 'css', 'src', 'vendor', 'icons', 'manifest.webmanifest'];
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml',
   '.webmanifest': 'application/manifest+json',
 };
 
-http.createServer(async (req, res) => {
+/** Where to listen and whether to serve sw.js, from what is typed after the command. */
+export function settings(args, env) {
+  const offline = args.includes('--offline');
+  return { offline, port: Number(env.PORT ?? (offline ? 8081 : 8080)), host: args.includes('--lan') ? '0.0.0.0' : '127.0.0.1' };
+}
+
+/** Answers requests with the files of the app in `root`, which is a path without links in it. */
+export const answerFrom = (root, offline) => async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     const rel = path.normalize(decodeURIComponent(url.pathname)).replace(/^\/+/, '') || 'index.html';
-    if (!PUBLIC.has(rel.split(path.sep)[0])) throw new Error('not public');
+    if (![...PUBLIC, ...(offline ? ['sw.js'] : [])].includes(rel.split(path.sep)[0])) throw new Error('not public');
     const file = await realpath(path.join(root, rel));
     if (!file.startsWith(root + path.sep) || !(await stat(file)).isFile()) throw new Error('not a file');
     const body = await readFile(file);
@@ -33,4 +35,10 @@ http.createServer(async (req, res) => {
     res.writeHead(404, { 'content-type': 'text/plain' });
     res.end('Not found');
   }
-}).listen(port, host, () => console.log(`Crea-live on http://${host}:${port}`));
+};
+
+if (import.meta.main) {
+  const { offline, port, host } = settings(process.argv.slice(2), process.env);
+  const root = await realpath(path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
+  http.createServer(answerFrom(root, offline)).listen(port, host, () => console.log(`Crea-live on http://${host}:${port}`));
+}

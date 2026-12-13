@@ -56,6 +56,10 @@ test('one finger anywhere else pans', () => {
   assert.deepEqual([r.log[1][1].dx, r.log[1][1].dy], [30, 5]);
 });
 
+test('a finger may rest for 400 ms before a swipe, and a hold still takes less than half a second', () => {
+  assert.ok(HOLD_MS > 400 && HOLD_MS < 500);
+});
+
 test('a hold picks a thing up; a quick swipe does not', () => {
   const held = rig({ drag: false, hold: true });
   held.g.down(1, 0, 0);

@@ -194,6 +194,20 @@ test('pets are drawn where the list says in walk mode, facing the way they go', 
   }
 });
 
+test('in walk mode each pet is drawn once, with one shadow, and not at its home as well', () => {
+  for (const { kind } of ITEMS.filter((i) => i.pet)) {
+    const { house, id } = put(bare, kind);
+    for (const list of [null, [{ itemId: id, x: 3, z: 3, yaw: 1, moving: true }]]) {
+      const view = open(house);
+      view.setPets(list);
+      view.prepare();
+      assert.equal(named(view, `item ${kind}`).count, 1, kind);
+      assert.equal(named(view, 'pet shadows').count, 1, kind);
+      assert.equal(named(view, 'shadows')?.count ?? 0, 0, `${kind}: nothing is left at its home`);
+    }
+  }
+});
+
 test('a walking pet hops a little, a resting one costs no drawing', () => {
   const { house, id } = put(bare, 'dog'), view = open(house);
   let top = 0;

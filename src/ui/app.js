@@ -110,14 +110,17 @@ function showNote() {
 
 // --- storage ---
 
-/** Browsers can refuse storage altogether; saving then fails with a message like any other failure. */
-function storage() {
-  try {
-    if (window.localStorage) return window.localStorage;
-  } catch { /* blocked: use the stand-in below */ }
-  const refuse = () => { throw new Error('storage is not available'); };
-  return { length: 0, key: () => null, getItem: () => null, setItem: refuse, removeItem: refuse };
-}
+/**
+ * The browser's storage, asked for at every call: a browser can refuse even to hand it over, and may do so only
+ * for a while. The store takes the error for storage that does not work.
+ */
+const storage = {
+  get length() { return window.localStorage.length; },
+  key: (n) => window.localStorage.key(n),
+  getItem: (key) => window.localStorage.getItem(key),
+  setItem: (key, text) => window.localStorage.setItem(key, text),
+  removeItem: (key) => window.localStorage.removeItem(key),
+};
 
 // --- start ---
 
@@ -447,7 +450,7 @@ export function startApp(view) {
   }
 
   session = createSession({
-    view, store: createStore(storage()), clearArea, onChange: refresh, say: sayInView, tell,
+    view, store: createStore(storage), clearArea, onChange: refresh, say: sayInView, tell,
     letGo: () => { letGo(); closeSheet(); },
   });
   refresh();

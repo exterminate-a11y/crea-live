@@ -79,6 +79,7 @@ After a room was moved, added or made another size, the items that have to move 
 `store.js`: `createStore(storage)` over a localStorage-like object with `getItem`, `setItem`, `removeItem`, `key` and `length`. Each house has its own key, so saving one leaves the others as they are, except that the last removed house can be given up for space.
 - `load()` -> `{ house, problem }`: the house that was open last, or the newest readable one when that is gone or cannot be read; both null when there are no houses
 - `list()` -> `{ houses: [{ id, name, house, problem }], problem }`: in the order they were made; `house` is null for one that cannot be read, which stays stored as it is, and `name` too when it cannot be made out
+- `older()` -> `{ copies: [{ save, name, house, problem }], problem }`: what the first public version put aside, see below. `save` is the text, the rest is as in `list()`
 - `open(id)` -> `{ house, problem }`: reads a house and, when it can be read, makes it the one `load()` gives next time
 - `save(house)` -> `{ ok, problem }`: stores it under its own id and makes it the one that is open. Gives up the last removed house when it needs the space. It writes over the version that this store read with `load` or `open` or wrote last itself, and over the same house, and refuses otherwise. A version is known by its text, so one that another tab has changed and changed back counts as the one this store read
 - `news(house)` -> null when the store has no other version of this house than that one, else `{ house, problem, mine }`: the version that is there, or why there is none, and whether the given house could be in no other place. When storage cannot be read that is true for a house this store has read or written
@@ -100,6 +101,10 @@ Several tabs can be open. A tab looks for news of the house it has open when it 
 
 A tab that is left stores what could be in no other place, also during a walk, and otherwise leaves the store as it is. When there is no space or a save fails, no house in the list is written over and the player is told. Storage that cannot be read is not told when a tab is shown again, but at the next save, when another house is opened, or when the tab is left.
 
+When the storage cannot be read as the app opens, the player gets an empty house and a message that does not call the stored houses gone. The app looks again when the tab is shown, when another tab saves, when the player opens My Houses or taps ⚠️, and when something is stored:
+- Nothing has been changed yet: the house that `load()` gives takes the place of the empty one.
+- Something has been built or named: it stays on the screen, also during a drag or a walk, and is stored as a house of its own. A message tells where the others are, if there are any.
+
 Browsers give a page no lock on this storage. A save reads what is there and writes right after that, without a pause, but two tabs that save in the same instant could still write over each other.
 
 ### Copies in files
@@ -108,7 +113,9 @@ Browsers give a page no lock on this storage. A save reads what is there and wri
 - `saveCopy(house)` -> boolean: hands the browser a file with the text of `toJSON(house)`, through a link with `download`. False when the file would be over the limit for opening
 - `readCopy(file)` -> a promise of `{ text, problem }`. A file over 500 KB (512,000 bytes) is `'too-big'` and is not read; one that cannot be read is `'unreadable'`
 
-The session's `openCopy(text)` does the rest: it checks the text with `fromJSON`, saves what is unsaved in the open house as before opening any other, and puts the new one in the store with `add`. Opening the same file twice gives two houses. When a file cannot be opened, the player is told why, no house is added, and the open house stays. As with any save, the last removed house is given up when the new one needs its space.
+For a file, the session's `openCopy(text)` does the rest: it checks the text with `fromJSON`, saves what is unsaved in the open house as before opening any other, and puts the new one in the store with `add`. Opening the same file twice gives two houses. When a file cannot be opened, the player is told why, no house is added, and the open house stays. As with any save, the last removed house is given up when the new one needs its space.
+
+The same page shows "Older copies" when there are any. The first public version had one house, and put a save that was in its way under `crea-live.backup`, `crea-live.backup.2` to `.100` or `crea-live.backup.other-tab`. These keys are only read. A copy with the same name, rooms and furniture as a house in the list, or as a copy before it, is left out. Tapping one opens it with `openCopy`, as one more house; nothing is taken over by itself. One that cannot be read is named with the reason and stays where it is.
 
 Only houses that can be read are offered for saving. The open one is saved as it is on the screen, also when the storage is full. The app cannot see whether the browser kept the file.
 

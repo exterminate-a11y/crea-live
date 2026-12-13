@@ -32,6 +32,10 @@ export const WORDS = {
   grownUps: 'For grown-ups',
   aboutCopies: 'Save a copy of a house as a file. If the house is ever lost here, open its copy.',
   openCopy: 'Open a copy',
+  older: 'Older copies',
+  aboutOlder: 'Crea-live kept these before. Open one, and it becomes one more house.',
+  openOlder: (name) => `Open ${name}`,
+  inHouse: (rooms, things) => `${rooms} ${rooms === 1 ? 'room' : 'rooms'}, ${things} ${things === 1 ? 'thing' : 'things'}`,
   saveCopy: (name) => `Save a copy of ${name}`,
   copyName: (name) => `Crea-live ${name || 'house'}`,
   tooBigToCopy: 'This house is too big to save a copy.',
@@ -65,8 +69,10 @@ export const WORDS = {
     'newer-save': 'Your last house needs a newer Crea-live. It is safe! Close Crea-live and open it again.',
     missing: 'I can’t find your last house. Tap 🏘️ to see all your houses.',
     full: 'There is no space to save! What you build now will be gone when you close Crea-live.',
-    unavailable: 'I can’t save here! What you build now will be gone when you close Crea-live.',
+    unavailable: 'I can’t look for your houses now. They can still be here! But I can’t save, so what you build now will be gone when you close Crea-live.',
   },
+  // After that, when the storage works again and something was built in the meantime.
+  othersHere: 'I can see your other houses again! Tap 🏘️ to find them.',
   save: {
     damaged: 'I can’t save this house! What you build now will be gone when you close Crea-live.',
     'newer-save': 'A newer Crea-live changed this house, so I can’t save it here. Close Crea-live and open it again.',

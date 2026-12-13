@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as settle } from 'node:timers/promises';
+import { readFileSync } from 'node:fs';
 import { startOffline } from '../../src/offline.js';
 
 const HOUR = 60 * 60 * 1000;
@@ -41,6 +42,10 @@ async function start(parts) {
 
 test('registers the service worker and asks to keep the data', async () => {
   assert.deepEqual((await start()).calls.sort(), ['persist', 'register sw.js']);
+});
+
+test('the page starts it', () => {
+  assert.match(readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8'), /^startOffline\(window\);$/m);
 });
 
 test('does not ask again for what was granted', async () => {

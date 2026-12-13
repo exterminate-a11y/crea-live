@@ -42,6 +42,8 @@ A copy is a small file with one house in it. It stays when the houses in the app
 
 **Open:** tap 🏘️, **For grown-ups**, **Open a copy**, and pick the file. The house comes into the list as one more house. It never replaces another one, so opening a copy twice gives two houses.
 
+An earlier version of the app could put a house aside, for example when the app was open twice. If there are such houses on the phone, they are on the same page under **Older copies**, and a tap opens one as one more house.
+
 To move a house from Safari to the app on the home screen, save a copy in Safari and open it in the app.
 
 ## Updates

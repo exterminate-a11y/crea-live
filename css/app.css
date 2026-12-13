@@ -327,7 +327,11 @@ button {
 .copy-open, .copy-save { width: 100%; padding: 6px 16px; font-size: 17px; }
 .copy-open { background: var(--sea); color: #fff; }
 .copy-save { justify-content: flex-start; text-align: left; }
-.copy-save .words { min-width: 0; overflow-wrap: anywhere; }
+.copy-save .words, .older .words { min-width: 0; overflow-wrap: anywhere; }
+.older-title { margin: 20px 4px 0; font-size: 20px; }
+.older { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 2px 12px; width: 100%; padding: 6px 12px; font-size: 17px; text-align: left; }
+.older .plan { grid-row: 1 / span 2; width: 72px; }
+.older-size { font-size: 14px; }
 
 .ask { display: grid; justify-items: center; gap: 10px; max-width: 360px; margin: 0 auto; }
 .ask .plan { width: 160px; }

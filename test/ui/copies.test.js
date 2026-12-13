@@ -7,6 +7,7 @@ import { readCopy, saveCopy } from '../../src/ui/copies.js';
 import { createSession } from '../../src/ui/session.js';
 import { WORDS } from '../../src/ui/words.js';
 import { createStore } from '../../src/model/store.js';
+import { createStore as createFirstStore } from '../model/fixtures/first-store.js';
 import { fromJSON, toJSON } from '../../src/model/save.js';
 import { addItem, addRoom, createHouse, rotateItem } from '../../src/model/house.js';
 import { ITEMS, PAINTS, PATTERNS, ROOM_TYPES } from '../../src/model/catalog.js';
@@ -370,6 +371,41 @@ test('a copy from the first version of the app opens', () => {
   const [storage, t] = rig();
   assert.equal(t.session.openCopy(released), true);
   assert.deepEqual(list(storage).at(-1).house, fromJSON(released));
+});
+
+test('a tab of the first public version that is still open loses nothing: what it saves and puts aside is found', () => {
+  const storage = shared();
+  const old = createFirstStore(storage);
+  const first = home('first', 'First', 'bedroom');
+  old.save(first);
+  const t = openTab(storage);
+  t.session.addRoom('living');
+  const mine = t.session.house;
+  const aside = home('first', 'Set aside', 'kitchen');
+  assert.equal(old.setAside(aside).ok, true);
+  const later = home('first', 'Later', 'gameroom');
+  old.save(later);
+  t.session.catchUp();
+  assert.equal(t.session.house, mine);
+  assert.deepEqual(names(storage).toSorted(), ['First', 'Later']);
+  const { copies, problem } = t.session.olderCopies();
+  assert.equal(problem, null);
+  assert.deepEqual(copies.map(({ name }) => name), ['Set aside']);
+  const before = storage.data.get('crea-live.backup');
+  assert.equal(t.session.openCopy(copies[0].save), true);
+  assert.deepEqual(bare(t.session.house), bare(aside));
+  assert.equal(list(storage).length, 3);
+  assert.equal(storage.data.get('crea-live.backup'), before);
+  assert.deepEqual(t.session.olderCopies().copies, [], 'it is in the list now');
+  assert.deepEqual(t.told, []);
+});
+
+test('older copies that cannot be read are a problem and not an error, also from a store that throws', () => {
+  const [storage, t] = rig();
+  storage.fails = 'blocked';
+  assert.deepEqual(t.session.olderCopies(), { copies: [], problem: 'unavailable' });
+  const odd = openTab(shared(), (store) => ({ ...store, older: () => { throw new Error('no'); } }));
+  assert.deepEqual([odd.session.olderCopies(), odd.errors.length], [{ copies: [], problem: 'unavailable' }, 1]);
 });
 
 test('there are words for every way in which opening a copy can fail', () => {

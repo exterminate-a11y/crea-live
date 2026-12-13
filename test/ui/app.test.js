@@ -1027,6 +1027,42 @@ test('the reminder about the home screen only shows in Safari on an iPhone, belo
   delete navigator.standalone;
 });
 
+test('older copies show below the others, only when there are any, and open as one more house', () => {
+  const heading = () => classed('older-title')?.textContent;
+  copies();
+  assert.equal(heading(), undefined);
+  const old = toJSON(addRoom(createHouse({ id: saved().id, name: 'From before' }), 'bedroom').house);
+  store.set('crea-live.backup', old);
+  store.set('crea-live.backup.2', '{oops');
+  store.set('crea-live.backup.other-tab', '{"version":999,"name":"Later"}');
+  store.set('crea-live.backup.3', toJSON(saved()));
+  fire(win, 'storage');
+  assert.equal(heading(), WORDS.older, 'also when they come while the page is shown');
+  const rows = nodes().filter((n) => n.className === 'btn older');
+  assert.equal(rows.length, 1);
+  assert.deepEqual(textsIn(rows[0]), [WORDS.openOlder('From before'), WORDS.inHouse(1, 0)]);
+  assert.equal([...rows[0].all()].filter((n) => n.className === 'plan-room').length, 1);
+  for (const words of [`${WORDS.noNameHouse}: ${WORDS.card.damaged}`, `Later: ${WORDS.card['newer-save']}`]) assert.ok(textsIn(screen()).includes(words), words);
+  const { length } = houses.list().houses;
+  const { id } = saved();
+  press(rows[0]);
+  assert.equal(screen().hidden, true);
+  assert.deepEqual([saved().name, saved().id === id, houses.list().houses.length], ['From before', false, length + 1]);
+  assert.equal(store.get('crea-live.backup'), old);
+  copies();
+  assert.equal(nodes().filter((n) => n.className === 'btn older').length, 0);
+  const { getItem } = win.localStorage;
+  win.localStorage.getItem = (key) => { if (key.includes('backup')) throw new Error('no'); return getItem(key); };
+  fire(win, 'storage');
+  assert.ok(textsIn(screen()).includes(WORDS.list.unavailable));
+  assert.equal(classed('copy-open').hidden, false, 'the rest of the page is there');
+  win.localStorage.getItem = getItem;
+  for (const key of ['', '.2', '.3', '.other-tab']) store.delete(`crea-live.backup${key}`);
+  click('Go back');
+  click('Go back');
+  assert.equal(WORDS.inHouse(2, 1), '2 rooms, 1 thing');
+});
+
 // --- another tab ---
 
 test('what another tab did to the open house comes in when the page is shown again, or at once while it is in sight', () => {
@@ -1212,19 +1248,63 @@ test('a name that is being typed stays when another tab changes the houses, and 
   click('Go back');
 });
 
-// Last, because it starts the app a second time.
-test('a browser that blocks storage still starts the app, and the first change tells that nothing is kept', () => {
+// Last, because these start the app again.
+let blocked = false;
+const working = win.localStorage;
+Object.defineProperty(win, 'localStorage', { get() { if (blocked) throw new Error('blocked'); return working; } });
+function startAgain() {
   dismiss();
+  blocked = true;
   ids.ui.replaceChildren();
-  Object.defineProperty(win, 'localStorage', { get() { throw new Error('blocked'); } });
   startApp(view);
   clock += 1000;
   runFrames();
+}
+const showAgain = () => { for (const hidden of [true, false]) { doc.hidden = hidden; fire(doc, 'visibilitychange'); } };
+
+test('houses that could not be looked for at the start are there when the app is shown again and the storage works', () => {
+  blocked = false;
+  const [last, all] = [saved(), kept()];
+  assert.ok(last.rooms.length > 0);
+  startAgain();
+  assert.equal(classed('start').hidden, false, 'an empty house');
+  blocked = false;
+  showAgain();
+  assert.equal(classed('start').hidden, true);
+  assert.equal(kept(), all);
+  assert.equal(classed('toast').textContent, WORDS.isBack);
+  dismiss();
+  click('My houses');
+  assert.ok(textsIn(cards().find((c) => c.className === 'house open')).includes(last.name));
+  click('Go back');
+});
+
+test('a name that is being typed for the empty house never goes to the one that comes in its place', () => {
+  for (const shown of [false, true]) {
+    blocked = false;
+    const before = houses.list().houses.map(({ name }) => name);
+    startAgain();
+    click('My houses');
+    press([...cards()[0].all()].find((n) => n.attrs['aria-label'] === 'Change the name'));
+    classed('name-input').value = `Typed ${shown}`;
+    blocked = false;
+    if (shown) showAgain();
+    submit();
+    const after = houses.list().houses.map(({ name }) => name);
+    assert.deepEqual(after, shown ? before : [...before, 'Typed false']);
+    dismiss();
+    click('Go back');
+    if (!screen().hidden) click('Go back');
+  }
+});
+
+test('a browser that blocks storage still starts the app, and tells that nothing is kept', () => {
+  startAgain();
   click('My houses');
   assert.equal(cards().length, 1);
   click('Go back');
   click('Add a room');
   click('Bedroom');
-  assert.equal(classed('note-text').textContent, WORDS.save.unavailable);
+  assert.equal(classed('note-text').textContent, WORDS.load.unavailable);
   assert.equal(classed('warn').hidden, false);
 });

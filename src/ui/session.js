@@ -67,6 +67,7 @@ export function createSession({
   let time = 'day'; // day | night
   let unsaved = false; // the store does not have the latest changes, and no other house has them
   let trouble = null; // why the last save failed, or one of NOTICES
+  let unseen = false; // the storage could not be read at the start, so there can be houses nobody has seen yet
   const hints = new Map();
 
   let history; // of the open house
@@ -107,6 +108,7 @@ export function createSession({
       explain(WORDS.load, problem);
       // A house that cannot be read stays where it is. What is built now gets its own place.
       if (['full', 'unavailable'].includes(problem)) trouble = problem;
+      unseen = problem === 'unavailable';
       unsaved = !!last && trouble !== null;
     }
     return last;
@@ -142,7 +144,30 @@ export function createSession({
       ({ id } = result);
       if (words[taken]) tell(words[taken]);
     }
+    if (result.ok && unseen) {
+      unseen = false;
+      if (stored().houses.some((h) => h.id !== id)) tell(WORDS.othersHere);
+    }
     return trouble;
+  }
+
+  /**
+   * Looks again for the houses after a start without storage. With nothing changed yet, the house from last
+   * time takes the place of the empty one. Otherwise what was built stays on the screen and becomes a house of
+   * its own. Nothing happens as long as the storage does not work.
+   */
+  function lookAgain() {
+    if (unsaved) {
+      save();
+      return;
+    }
+    const { house: last, problem } = ask(() => store.load());
+    if (problem === 'unavailable') return;
+    unseen = false;
+    letGo();
+    if (problem) explain(WORDS.load, problem);
+    else if (last) say(WORDS.isBack);
+    change(last ?? freshHouse());
   }
 
   /** The words for a house that could not be stored; other ones when there is no good copy of it either. */
@@ -167,7 +192,13 @@ export function createSession({
   /** A second try, asked for by the player. It also brings back a house that was removed in another tab. */
   function retrySave() {
     const before = trouble;
+    const blank = unseen && !unsaved;
     catchUp();
+    if (blank) {
+      // The house from last time is there, or else there is nothing to save yet.
+      if (unseen) explain(WORDS.load, trouble);
+      return !unseen;
+    }
     let ok = !trouble;
     if (NOTICES.includes(trouble) && !unsaved) {
       if (trouble !== before) return false; // only just told
@@ -188,11 +219,17 @@ export function createSession({
 
   /**
    * Looks what other tabs have done with the open house, and takes over a later version. To be called when
-   * this tab is shown again and when another tab saves. During a walk the house stays as it is; exitWalk
+   * this tab is shown again and when another tab saves. After a start without storage it looks for all houses
+   * instead. During a walk the house stays as it is; exitWalk
    * looks again.
    */
   function catchUp() {
     if (mode !== 'build') return;
+    if (unseen) {
+      lookAgain();
+      onChange();
+      return;
+    }
     const news = getNews();
     if (news?.problem === 'unavailable') return; // there may be nothing wrong; it counts when the house is left
     if (news?.mine) save(); // nobody else has this one
@@ -747,11 +784,18 @@ export function createSession({
       explain(WORDS.open, problem);
       return false;
     }
+    unseen = false;
     change(next);
     return true;
   }
 
-  /** Adds the house in the text of a file to the others and opens it. True when that worked. */
+  /** What the first releases of the app put aside, as `older()` of the store gives it. */
+  function olderCopies() {
+    const { copies = [], problem } = ask(() => store.older());
+    return { copies, problem };
+  }
+
+  /** Adds the house in the text of a file or of an older copy to the others and opens it. True when that worked. */
   function openCopy(text) {
     dragCancel();
     if (mode !== 'build') return false;
@@ -769,6 +813,7 @@ export function createSession({
       explain(WORDS.copy, problem);
       return false;
     }
+    unseen = false;
     change(model.copyHouse(copy, place));
     return true;
   }
@@ -783,7 +828,7 @@ export function createSession({
       return false;
     }
     if (which !== id) return renameOther(which, wanted);
-    catchUp(); // the name is for the latest version
+    if (!unseen) catchUp(); // the name is for the latest version
     if (wanted === name) return true;
     const next = attempt(() => model.renameHouse(house(), wanted), WORDS.oops);
     if (!next) return false;
@@ -866,7 +911,7 @@ export function createSession({
     setPattern(id) { patternId = id; onChange(); },
     setPart(p) { part = p; onChange(); },
     enterWalk, exitWalk, look, walk, movePets, toggleTime, retrySave, targetRoom, reframe,
-    houses, newHouse, openHouse, openCopy, renameHouse, removeHouse, bringBack,
+    houses, newHouse, openHouse, olderCopies, openCopy, renameHouse, removeHouse, bringBack,
     catchUp, flush,
     /** Screen rectangle of the selected thing while its buttons may show, else null. */
     selectionRect() {

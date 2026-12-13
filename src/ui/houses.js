@@ -23,11 +23,14 @@ function plan(house) {
 
 const nameOf = ({ name }) => name || WORDS.noNameHouse;
 
+/** Nothing of it was ever stored, so it keeps its id; when it is gone, another house took its place. */
+const untouched = ({ kept, house }) => !kept && !house?.rooms.length;
+
 /** The same house in a newer list. The open one can have got another id. */
-const same = (houses, entry) => houses.find((h) => (entry.open ? h.open : h.id === entry.id));
+const same = (houses, entry) => houses.find((h) => (entry.open && !untouched(entry) ? h.open : h.id === entry.id));
 
 /** All that a page shows about the houses, to see whether it has to be drawn again. */
-const traceOf = ({ houses, problem, removed, full }) => JSON.stringify([houses, problem, removed && [removed.id, removed.name], full]);
+const traceOf = ({ houses, problem, removed, full, older }) => JSON.stringify([houses, problem, removed && [removed.id, removed.name], full, older]);
 
 /**
  * @param {object} o
@@ -53,6 +56,9 @@ export function createHousesScreen({ session, press, lock, tell }) {
     return session().houses();
   }
 
+  /** The same for the parent's page, which also has the older copies. */
+  const lookAtCopies = () => ({ ...look(), older: session().olderCopies() });
+
   function show(words, back, ...parts) {
     title.textContent = words;
     leave = back;
@@ -71,7 +77,7 @@ export function createHousesScreen({ session, press, lock, tell }) {
 
   /** Draws the page again when the houses on it have changed. Gives whether it did. */
   function refresh() {
-    if (!redraw || traceOf(look()) === trace) return false;
+    if (!redraw || traceOf(redraw === showCopies ? lookAtCopies() : look()) === trace) return false;
     const { scrollTop } = content;
     redraw();
     content.scrollTop = scrollTop;
@@ -103,7 +109,7 @@ export function createHousesScreen({ session, press, lock, tell }) {
   }
 
   function showCopies() {
-    const now = look();
+    const now = lookAtCopies();
     trace = traceOf(now);
     redraw = showCopies;
     const pick = () => {
@@ -120,7 +126,26 @@ export function createHousesScreen({ session, press, lock, tell }) {
           else tell(WORDS.tooBigToCopy);
         };
         return button('copy-save', '💾', words, pressHere(save), words);
-      })));
+      }),
+      ...olderParts(now.older)));
+  }
+
+  /** What an earlier version put aside. Only shown when there is something, and nothing opens by itself. */
+  function olderParts({ copies, problem }) {
+    if (problem) return [el('p', 'houses-words', { text: WORDS.list[problem] ?? WORDS.list.unavailable })];
+    if (!copies.length) return [];
+    return [
+      el('h3', 'older-title', { text: WORDS.older }),
+      el('p', 'houses-words', { text: WORDS.aboutOlder }),
+      ...copies.map((copy) => {
+        const { save, house } = copy;
+        if (!house) return el('p', 'houses-words', { text: `${nameOf(copy)}: ${WORDS.card[copy.problem]}` });
+        return el('button', 'btn older', { type: 'button', click: pressHere(() => { if (session().openCopy(save)) close(); }) },
+          plan(house),
+          el('span', 'words', { text: WORDS.openOlder(nameOf(copy)) }),
+          el('span', 'older-size', { text: WORDS.inHouse(house.rooms.length, house.items.length) }));
+      }),
+    ];
   }
 
   let picked = null; // the file that was picked last
@@ -196,7 +221,7 @@ export function createHousesScreen({ session, press, lock, tell }) {
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       press(() => {
-        const { id } = same(look().houses, entry) ?? entry;
+        const { id } = same(session().houses().houses, entry) ?? entry;
         if (session().renameHouse(id, input.value)) done();
         else if (input.value.trim()) input.blur(); // the keyboard could cover the message
       })();

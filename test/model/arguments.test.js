@@ -118,7 +118,7 @@ test('every export rejects bad arguments with a ModelError', async () => {
 test('history and store methods reject bad arguments', () => {
   sweep('push', (next) => createHistory(good).push(next), [house]);
   const id = { ok: good.id, accepts: filled };
-  const specs = { load: [], list: [], removed: [], restore: [], open: [id], remove: [id], save: [house], setAside: [house], add: [house], news: [house], rename: [id, { ok: 'Villa', accepts: filled }] };
+  const specs = { load: [], list: [], older: [], removed: [], restore: [], open: [id], remove: [id], save: [house], setAside: [house], add: [house], news: [house], rename: [id, { ok: 'Villa', accepts: filled }] };
   assert.deepEqual(Object.keys(createStore(memory())).toSorted(), Object.keys(specs).toSorted());
   for (const [name, spec] of Object.entries(specs)) sweep(name, (...args) => createStore(memory())[name](...args), spec);
   for (const name of ['open', 'remove']) sweep(name, (...args) => createStore(memory())[name](...args), [{ ok: 'x'.repeat(100), accepts: filled }]);
