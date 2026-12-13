@@ -84,7 +84,7 @@ The clear zone is the door's width and one cell deep on each side. Items are not
 - `rename(id, name)` -> `{ ok, problem }`: another name for a house, without opening it
 - `remove(id)` -> `{ ok, problem }`: takes a house away but keeps the last one removed; `removed()` -> `{ id, name, house } | null`, with `name` and `house` as in `list()`; `restore()` -> `{ ok, problem, id }` puts it back
 
-`problem` is null, `'damaged'`, `'newer-save'`, `'full'`, `'unavailable'`, `'missing'`, `'removed'` or `'changed'` (another tab has stored a version this store has not read). The single house of the first releases is taken over, and again when an older app saves something new there; its old key is only read.
+`problem` is null, `'damaged'`, `'newer-save'`, `'full'`, `'unavailable'`, `'missing'`, `'removed'` or `'changed'` (another tab has stored a version this store has not read). The single house of the first releases is taken over, and again when an older app saves something new there, unless the same house is in the list already; its old key is only read.
 
 Of a removed house that cannot come back, a short note stays under its key, so that a tab still showing it can tell that it was removed. A removal keeps the 50 newest notes and deletes older ones.
 

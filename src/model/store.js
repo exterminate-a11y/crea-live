@@ -81,7 +81,8 @@ export function createStore(storage) {
     // For an unreadable save, or a house that went on differently here. The id follows from the text,
     // so that a second try after a failure does not make a second house.
     const ownId = `house-old-${print}`;
-    const done = entries.find((entry) => entry.save === save || entry.id === ownId);
+    const done = entries.find((entry) => entry.save === save || entry.id === ownId)
+      ?? (house && entries.find((entry) => !entry.removed && holds(entry, contentOf(house))));
     if (done) return { entry: done, stored: true, marks };
     if (house) {
       // A house taken over before and not changed here since: the old key has a later state of it.

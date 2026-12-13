@@ -144,6 +144,9 @@ export function createSession({
     return trouble;
   }
 
+  /** The words for a house that could not be stored; other ones when there is no good copy of it either. */
+  const orLost = (words) => (['missing', 'damaged'].includes(getNews()?.problem) ? WORDS.lost : words);
+
   /** Tells why something did not work, with words from one of the lists in WORDS. */
   function explain(words, problem) {
     const other = (h) => h.house && h.id !== house().id;
@@ -156,7 +159,7 @@ export function createSession({
     const before = trouble;
     const problem = put();
     const told = before === problem || (before && ![before, problem].some((one) => NOTICES.includes(one)));
-    if (problem && !told) explain(['missing', 'damaged'].includes(getNews()?.problem) ? WORDS.lost : WORDS.save, problem);
+    if (problem && !told) explain(orLost(WORDS.save), problem);
     return !problem;
   }
 
@@ -719,7 +722,7 @@ export function createSession({
   function secured(words) {
     const problem = atRisk() ? put() : null;
     if (problem) {
-      explain(words, problem);
+      explain(orLost(words), problem);
       onChange();
     }
     return !problem;

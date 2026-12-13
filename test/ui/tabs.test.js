@@ -509,6 +509,23 @@ test('a house whose copy is gone or broken is stored again before another one op
   }
 });
 
+test('a tab that is left without knowing whether its house is still stored says so, also during a walk', () => {
+  for (const text of [undefined, '{oops']) for (const walking of [false, true]) {
+    const [storage, a] = tabs(1);
+    const { house } = a.session;
+    if (walking) a.session.enterWalk();
+    if (text) spoil(storage, 'mine', text);
+    else storage.data.delete(keyOf('mine'));
+    storage.fails = 'blocked';
+    a.session.flush();
+    assert.deepEqual([a.told, a.session.state.saveOk], [[WORDS.save.unavailable], false]);
+    storage.fails = null;
+    a.session.flush();
+    assert.ok(homes(storage).some((one) => one && looks(one) === looks(house)), 'stored as soon as it can be');
+    assert.equal(a.session.state.saveOk, true);
+  }
+});
+
 const clear = (storage) => { for (const key of [...storage.data.keys()]) if (key.startsWith('crea-live.')) storage.data.delete(key); };
 
 test('nothing is lost when the copy disappears during a walk, another tab stores something, and the tab is left', () => {
@@ -552,6 +569,19 @@ test('a lost copy that cannot be stored again is told as that, and stored when i
     storage.fails = null;
     assert.equal(a.session.retrySave(), true);
     assert.equal(homes(storage).length, 1);
+  }
+});
+
+test('a lost copy is also told as that when another house is to open or this one is to go, and no space is left', () => {
+  for (const act of [(s) => s.newHouse(), (s) => s.openHouse('other'), (s) => s.removeHouse('mine')]) for (const text of [undefined, '{oops']) {
+    const [storage, a] = tabs(1);
+    if (text) spoil(storage, 'mine', text);
+    else storage.data.delete(keyOf('mine'));
+    storage.fails = 'full';
+    assert.equal(act(a.session), false);
+    a.session.flush();
+    assert.deepEqual([a.told, a.session.house.id], [[WORDS.lost.fullHelp], 'mine']);
+    assert.match(WORDS.lost.fullHelp, /gone/);
   }
 });
 
@@ -734,6 +764,7 @@ function play(seed, counts) {
   const wentOn = new Set(); // versions that became later ones
   const lastLook = new Map(); // id -> the last version that could be read
   const lastSave = new Map(); // id -> its last text
+  const firstLooks = new Set(firstApp ? [looks(firstApp)] : []); // the versions its house has had
   const bases = new Map(); // tab -> the last version it had in common with the store
   const look = () => {
     const entries = entriesIn(storage);
@@ -752,6 +783,9 @@ function play(seed, counts) {
       bases.set(t, { id, shown: screen(t), looks: was?.id === id ? was.looks : new Set() });
       if (now === screen(t)) bases.get(t).looks.add(now);
     }
+    const old = lastLook.get(firstApp?.id);
+    const stored = entries.find((e) => e.id === firstApp?.id)?.look;
+    if (stored !== old && firstLooks.has(old) && stored === looks(firstApp)) owed.delete(old); // the first app has gone on from it
     for (const e of entries) {
       if (e.look) lastLook.set(e.id, e.look);
       if (e.save !== 'gone') lastSave.set(e.id, e.save);
@@ -807,6 +841,8 @@ function play(seed, counts) {
     else if (kind === 'first app') {
       firstApp = firstApp && rng.next() < 0.7 ? addRoom(firstApp, 'kitchen').house : home(`old-${seed}-${n}`, `First ${n}`, 'bedroom');
       if (firstApp.rooms.length > 5) firstApp = home(`old-${seed}-${n}`, `First ${n}`, 'bedroom');
+      if (firstApp.rooms.length === 1) firstLooks.clear();
+      firstLooks.add(looks(firstApp));
       storage.data.set(OLD, toJSON(firstApp));
     }
     counts[kind] = (counts[kind] ?? 0) + 1;

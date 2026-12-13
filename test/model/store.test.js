@@ -264,6 +264,18 @@ test('what an older app saves later is taken over without losing anything', () =
   }
 });
 
+test('an old house that is in the list already under another id is not taken over a second time', () => {
+  const storage = memory({ [OLD]: released });
+  const same = { ...first, id: 'own' };
+  storage.data.set(keyOf('own'), `5 0000 ${toJSON(same)}`);
+  assert.deepEqual(houses(storage), [same]);
+  assert.deepEqual(createStore(storage).remove('own'), OK);
+  assert.deepEqual(houses(storage), [], 'and does not come back');
+  // Once removed it is no place for what the old app stores.
+  const second = memory({ [OLD]: released, [keyOf('own')]: `5 0001 ${toJSON(same)}` });
+  assert.deepEqual(houses(second), [first]);
+});
+
 test('when it is forgotten what was taken over, no house is written over', () => {
   const storage = memory({ [OLD]: released });
   edit(createStore(storage), changed(first));
