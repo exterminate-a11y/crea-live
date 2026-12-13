@@ -661,9 +661,11 @@ test('when a newer app has saved in another tab, its house is left alone from th
     const text = '{"version":999,"rooms":[]}';
     storage.data.set(STORED, text);
     a.session.catchUp();
+    assert.deepEqual(a.told, [WORDS.load['newer-save']], 'told at once, also during a walk');
     a.session.catchUp();
     a.session.flush(); // on leaving, with a change that is not saved
     assert.equal(stored(), text);
+    assert.deepEqual(copies(storage), [], 'nothing is set aside');
     a.session.exitWalk();
     assert.deepEqual(a.told, [WORDS.load['newer-save']]);
     assert.equal(a.session.house, house);
@@ -726,8 +728,10 @@ test('a house that cannot be set aside stays on the screen', () => {
   a.session.catchUp();
   assert.equal(a.session.house, house);
   assert.deepEqual(a.told, [WORDS.twoTabs.changed]);
+  assert.equal(a.session.state.saveOk, false, 'the button in the message shows');
   storage.broken = false;
   a.session.catchUp();
+  assert.equal(a.session.state.saveOk, true);
   assert.equal(toJSON(a.session.house), other);
   assert.equal(stored(), other);
   assert.deepEqual(copies(storage), [toJSON(house)]);
@@ -743,6 +747,47 @@ test('storage that fails while looking for news changes nothing', () => {
   const odd = rig({ store: { load: () => ({ house: null, problem: null }), news: () => { throw new Error('no'); } } });
   odd.session.catchUp();
   assert.equal(odd.errors.length, 1);
+});
+
+test('a tab that is left saves its changes even when looking for news fails', () => {
+  const storage = memory();
+  const store = { ...createStore(storage), news: () => { throw new Error('no'); } };
+  const a = rig({ storage, store });
+  storage.broken = true;
+  a.session.addRoom('bedroom');
+  storage.broken = false;
+  a.session.flush();
+  assert.equal(storage.data.get(STORED), toJSON(a.session.house));
+  assert.equal(a.errors.length, 1);
+});
+
+test('a house seen to be gone from storage is set aside when another house is there as the tab is left', () => {
+  for (const other of [fiveRooms().getItem(STORED), '{"version":999,"rooms":[]}']) {
+    const { storage, a, stored } = twoTabs();
+    a.session.catchUp();
+    storage.data.delete(STORED);
+    a.session.catchUp();
+    storage.data.set(STORED, other);
+    a.session.flush();
+    assert.equal(stored(), other);
+    assert.deepEqual(copies(storage), [toJSON(a.session.house)]);
+  }
+});
+
+test('the button named in the message keeps the house on the screen', () => {
+  const { storage, a, b } = twoTabs();
+  storage.broken = true;
+  a.session.addItem('bed');
+  storage.broken = false;
+  b.session.addRoom('living');
+  a.session.catchUp();
+  assert.equal(a.told.at(-1), WORDS.twoTabs.changed);
+  assert.match(WORDS.twoTabs.changed, /Tap ⚠️ to keep/);
+  assert.equal(a.session.state.saveOk, false);
+  const mine = a.session.house;
+  a.session.retrySave();
+  a.session.flush();
+  assert.deepEqual(rig({ storage }).session.house, mine);
 });
 
 test('every kind of furniture can be added to a fresh living room', () => {

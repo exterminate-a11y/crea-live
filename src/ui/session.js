@@ -163,6 +163,8 @@ export function createSession({
     if (unsaved || (other && !store.setAside(now).ok)) {
       if (!warned && !frozen) tell(WORDS.twoTabs.changed);
       warned = true;
+      saveOk = false; // shows the button the message names
+      onChange();
       return;
     }
     const { house: next } = store.load();

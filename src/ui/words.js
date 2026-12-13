@@ -10,9 +10,9 @@ export const WORDS = {
   apart: 'No door! Move the rooms together.',
   oops: 'Oops! Try that again.',
   saved: 'Saved!',
-  // Another house was stored, mostly by a second tab. The first is for a tab with changes it could not save.
+  // Another house was stored, mostly by a second tab. The first is for a tab that keeps its own; ⚠️ is the button that saves it.
   twoTabs: {
-    changed: 'There are two versions of your house now. This one stays on the screen. If Crea-live is open twice, close the other one.',
+    changed: 'There are two versions of your house now. Tap ⚠️ to keep the one on the screen. If Crea-live is open twice, close the other one.',
     other: 'This is your newest house. If Crea-live is open twice, close the other one.',
   },
   save: {
