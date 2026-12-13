@@ -2,6 +2,7 @@
 // Changes the house only through model functions, and tells the view what to draw.
 
 import * as model from '../model/house.js';
+import { groups } from '../model/layout.js';
 import { createHistory } from '../model/history.js';
 import { startWalk, buildWorld, step } from '../model/walk.js';
 import { ModelError } from '../model/errors.js';
@@ -117,10 +118,12 @@ export function createSession({
   }
 
   function commit(next) {
+    const cutOff = groups(next).length > Math.max(1, groups(house()).length);
     history.push(next);
     unsaved = true;
     show();
     save();
+    if (cutOff) say(WORDS.apart);
     onChange();
   }
 

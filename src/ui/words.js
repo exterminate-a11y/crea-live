@@ -7,6 +7,7 @@ export const WORDS = {
   noTurn: 'No space to turn it.',
   pickColour: 'Pick a color first!',
   tapThenDrag: 'Tap a room first, then drag it.',
+  apart: 'No door! Move the rooms together.',
   oops: 'Oops! Try that again.',
   saved: 'Saved!',
   save: {

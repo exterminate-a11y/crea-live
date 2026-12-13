@@ -401,3 +401,26 @@ test('in the room tool a second tap on furniture selects the furniture', () => {
   assert.deepEqual(r.session.state.sel, { itemId: r.session.house.items[0].id });
   assert.equal(r.session.state.tool, 'stuff');
 });
+
+test('an edit that cuts a room off says so once, and joining it again is quiet', () => {
+  const r = rig();
+  r.session.addRoom('bedroom');
+  r.session.addRoom('kitchen');
+  const id = r.session.house.rooms[1].id;
+  const told = () => r.said.filter((text) => text === WORDS.apart).length;
+  assert.equal(told(), 0);
+  const drop = (dx) => {
+    const room = r.session.house.rooms.find((x) => x.id === id);
+    const from = r.view.toScreen(room.x + 1, room.z + 1);
+    const to = r.view.toScreen(room.x + 1 + dx, room.z + 1);
+    r.session.gestures.dragStart({ target: { roomId: id }, ...from });
+    r.session.gestures.dragMove(to);
+    r.session.gestures.dragEnd();
+  };
+  drop(40);
+  assert.equal(told(), 1);
+  drop(1);
+  assert.equal(told(), 1);
+  drop(-41);
+  assert.equal(told(), 1);
+});
