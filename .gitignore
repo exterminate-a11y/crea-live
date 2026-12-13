@@ -1,0 +1,8 @@
+.DS_Store
+node_modules/
+.env
+.env.*
+# hub-managed, lead cannot edit
+.claude/settings.json
+# local lead instructions (local paths, hub internals): never public
+CLAUDE.md
