@@ -737,6 +737,24 @@ test('a house that cannot be set aside stays on the screen', () => {
   assert.deepEqual(copies(storage), [toJSON(house)]);
 });
 
+test('after a house could not be set aside, the first save that fails is told, once', () => {
+  const { storage, a } = twoTabs();
+  storage.data.set(STORED, fiveRooms().getItem(STORED));
+  storage.broken = true;
+  a.session.catchUp();
+  a.session.catchUp();
+  assert.deepEqual(a.told, [WORDS.twoTabs.changed]);
+  a.session.addItem('bed');
+  a.session.addItem('lamp');
+  a.session.catchUp();
+  a.session.addItem('lamp');
+  assert.deepEqual(a.told, [WORDS.twoTabs.changed, WORDS.save.full]);
+  assert.equal(a.session.state.saveOk, false);
+  storage.broken = false;
+  assert.equal(a.session.retrySave(), true);
+  assert.equal(storage.data.get(STORED), toJSON(a.session.house));
+});
+
 test('storage that fails while looking for news changes nothing', () => {
   const { storage, a } = twoTabs();
   const { house } = a.session;

@@ -417,6 +417,26 @@ test('when storage fails a message and a warning button appear, and retrying cle
   assert.notEqual(saved().rooms[0].floor, 'red');
 });
 
+test('the message about another house comes with the warning button, and tapping that keeps the house on the screen', () => {
+  const { setItem } = win.localStorage;
+  const mine = store.get('crea-live.house');
+  const warn = classed('warn');
+  assert.equal(warn.hidden, true);
+  const other = JSON.stringify({ ...JSON.parse(mine), id: 'another-house' });
+  store.set('crea-live.house', other);
+  win.localStorage.setItem = () => { throw new Error('no'); };
+  fire(win, 'storage');
+  assert.equal(classed('note').hidden, false);
+  assert.equal(classed('note-text').textContent, WORDS.twoTabs.changed);
+  assert.equal(warn.hidden, false);
+  win.localStorage.setItem = setItem;
+  assert.equal(store.get('crea-live.house'), other);
+  click('Not saved. Tap to try again.');
+  assert.equal(store.get('crea-live.house'), mine);
+  assert.equal(warn.hidden, true);
+  assert.ok([...store.values()].includes(other), 'the other one is kept');
+});
+
 test('day and night can be switched with a thumb on the joystick, once per tap', () => {
   click('Walk in my house');
   assert.deepEqual(times, []);

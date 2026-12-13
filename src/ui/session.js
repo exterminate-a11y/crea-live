@@ -56,6 +56,7 @@ export function createSession({
   let lost = false; // the stored copy of the house on the screen is gone or broken
   let warned = false; // the player knows that another tab changed the house too
   let saveOk = true;
+  let untold = false; // saveOk is false, but no save has failed yet; the first that does is told
   let frozen = false; // true: leave the stored house alone
   const hints = new Map();
 
@@ -94,8 +95,9 @@ export function createSession({
       result = { ok: false, problem: 'unavailable' };
     }
     if (result.ok) unsaved = lost = warned = false;
-    else if (saveOk) tell(WORDS.save[result.problem] ?? WORDS.save.unavailable);
+    else if (saveOk || untold) tell(WORDS.save[result.problem] ?? WORDS.save.unavailable);
     saveOk = result.ok;
+    untold = false;
     return result.ok;
   }
 
@@ -163,6 +165,7 @@ export function createSession({
     if (unsaved || (other && !store.setAside(now).ok)) {
       if (!warned && !frozen) tell(WORDS.twoTabs.changed);
       warned = true;
+      untold ||= saveOk;
       saveOk = false; // shows the button the message names
       onChange();
       return;
