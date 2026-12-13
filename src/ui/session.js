@@ -25,6 +25,12 @@ const refused = (e) => e instanceof ModelError && !e.code.startsWith('bad-');
 
 const byId = (list, id) => list.find((x) => x.id === id);
 
+const NAME_LENGTH = 24; // the most the model takes, in characters as they look on the screen
+
+/** A typed name without the spaces around it, cut to the longest one allowed. */
+const tidyName = (text) => Array.from(new Intl.Segmenter().segment(text.trim()), (c) => c.segment)
+  .slice(0, NAME_LENGTH).join('').trim();
+
 /**
  * @param {object} o
  * @param {object} o.view the 3D view, or anything with the same methods
@@ -46,65 +52,84 @@ export function createSession({
   let patternId = null; // null: leave the pattern as it is
   let part = 'wall'; // wall | floor
   let closeUp = null; // id of the room the app zoomed to, until the camera is moved again
+  let steered = false; // the player moved the camera last, not the app
   let drag = null; // { kind, id, dx, dz, next, ... }
   let walker = null;
   let world = null;
   let pets = null; // state for stepPets while walking, when the house has pets
   let time = 'day'; // day | night
   let unsaved = false;
-  let saveOk = true;
-  let frozen = false; // true: leave the stored house alone
+  let trouble = null; // why the last save failed
   const hints = new Map();
 
-  const loaded = loadHouse();
-  const history = createHistory(loaded ?? model.createHouse());
-  const house = () => history.current;
+  let history; // of the open house
+  let name; // its name, which undo and redo leave alone
+  let named = {}; // { from, to }: a house from the history, and the same one under that name
+  begin(loadHouse() ?? freshHouse());
+
+  function house() {
+    const from = history.current;
+    if (from.name === name) return from;
+    if (named.from !== from || named.to.name !== name) named = { from, to: model.renameHouse(from, name) };
+    return named.to;
+  }
+
+  function begin(next) {
+    history = createHistory(next);
+    name = next.name;
+  }
 
   // --- saving ---
 
-  function loadHouse() {
-    let result;
+  /** Runs a store function. One that throws counts as storage that does not work. */
+  function ask(fn) {
     try {
-      result = store.load();
+      return fn();
     } catch (e) {
       report(e);
-      result = { house: null, problem: 'damaged' };
+      return { ok: false, house: null, problem: 'unavailable' };
     }
-    if (result.problem) {
-      // The store copies a damaged save aside before replacing it. A save from a newer app is
-      // healthy and worth more than anything built on top of it, so it is left alone.
-      frozen = result.problem === 'newer-save';
-      saveOk = result.problem === 'damaged';
-      tell(WORDS.load[result.problem] ?? WORDS.load.unavailable);
-    }
-    return result.house;
   }
 
-  /** True when the house is safely stored. */
-  function save() {
-    if (frozen) return false;
-    let result;
-    try {
-      result = store.save(house());
-    } catch (e) {
-      report(e);
-      result = { ok: false, problem: 'unavailable' };
+  function loadHouse() {
+    const { house: last, problem } = ask(() => store.load());
+    if (problem) {
+      explain(WORDS.load, problem);
+      // A house that cannot be read stays where it is. What is built now gets its own place.
+      if (['full', 'unavailable'].includes(problem)) trouble = problem;
+      unsaved = !!last && trouble !== null;
     }
-    if (result.ok) unsaved = false;
-    else if (saveOk) tell(WORDS.save[result.problem] ?? WORDS.save.unavailable);
-    saveOk = result.ok;
-    return result.ok;
+    return last;
+  }
+
+  /** Stores the open house. Returns null when that worked, else the problem. */
+  function put() {
+    const { ok, problem } = ask(() => store.save(house()));
+    if (ok) unsaved = false;
+    trouble = ok ? null : problem ?? 'unavailable';
+    return trouble;
+  }
+
+  /** Tells why something did not work, with words from one of the lists in WORDS. */
+  function explain(words, problem) {
+    const other = (h) => h.house && h.id !== house().id;
+    const helps = problem === 'full' && words.fullHelp && stored().houses.some(other);
+    tell(helps ? words.fullHelp : words[problem] ?? words.unavailable);
+  }
+
+  /** True when the house is safely stored. The first failure after a success is told. */
+  function save() {
+    const before = trouble;
+    const problem = put();
+    if (problem && !before) explain(WORDS.save, problem);
+    return !problem;
   }
 
   /** A second try, asked for by the player. */
   function retrySave() {
-    const before = saveOk;
-    saveOk = true; // so a new failure is told again
+    trouble = null; // so a new failure is told again
     const ok = save();
-    if (frozen) {
-      saveOk = before;
-      tell(WORDS.load['newer-save']);
-    } else if (ok) say(WORDS.saved);
+    if (ok) say(WORDS.saved);
     onChange();
     return ok;
   }
@@ -177,11 +202,13 @@ export function createSession({
 
   function showAll() {
     closeUp = null;
+    steered = false;
     view.frameHouse();
   }
 
   function zoomTo(roomId) {
     closeUp = roomId;
+    steered = false;
     view.frameRoom(roomId);
   }
 
@@ -192,14 +219,14 @@ export function createSession({
     return share < CLOSE_SHARE && view.buildScale() < CLOSE_SCALE;
   }
 
-  /** Zooms to the room of the selected thing, unless it is close already and the thing is in sight. */
-  function comeClose() {
+  /** Zooms to the room of the selected thing, unless the thing is in sight and either close already or `small` will do. */
+  function comeClose(small = false) {
     const room = targetRoom();
     // A room may be larger than the screen, so seeing a part of it is enough.
     const seen = sel.itemId
       ? inSight(model.itemRect(house(), byId(house().items, sel.itemId)))
       : overlapArea(onScreen(roomRect(room)), clearArea()) > 0;
-    if (!seen || drawnSmall(room)) zoomTo(room.id);
+    if (!seen || (!small && drawnSmall(room))) zoomTo(room.id);
   }
 
   /** Suits the camera to a new screen shape. */
@@ -213,7 +240,7 @@ export function createSession({
   function hitTest(x, y) {
     const hit = view.pick(x, y) ?? {};
     const item = hit.itemId ? byId(house().items, hit.itemId) : null;
-    return { itemId: item?.id ?? null, roomId: item?.roomId ?? hit.roomId ?? null };
+    return { itemId: item?.id ?? null, roomId: item?.roomId ?? hit.roomId ?? null, stack: hit.stack ?? [] };
   }
 
   function canDrag(t) {
@@ -327,13 +354,19 @@ export function createSession({
 
   // --- taps and camera ---
 
+  /** The thing to choose for a tap on an item: the next one at that spot when this one is chosen already. */
+  function nextInStack({ itemId, stack = [] }) {
+    const at = itemId === sel?.itemId ? stack.indexOf(itemId) : -1;
+    return at < 0 ? itemId : stack[(at + 1) % stack.length];
+  }
+
   function tap({ target, held }) {
     if (mode !== 'build' || target.handle) return;
     const { itemId, roomId } = target;
     if (tool === 'paint') {
       paint(roomId);
     } else if (tool === 'stuff') {
-      select(itemId ? { itemId } : roomId ? { roomId } : null);
+      select(itemId ? { itemId: nextInStack(target) } : roomId ? { roomId } : null);
     } else if (itemId && roomId === sel?.roomId && !held) {
       // A second tap reaches through the chosen room to the thing inside it.
       tool = 'stuff';
@@ -345,6 +378,7 @@ export function createSession({
 
   function pan({ dx, dy, target, first }) {
     closeUp = null;
+    steered = true;
     view.panBy(dx, dy);
     if (first && tool === 'rooms' && target?.roomId) hint(WORDS.tapThenDrag);
     onChange();
@@ -352,6 +386,7 @@ export function createSession({
 
   function pinch({ factor, x, y, dx, dy }) {
     closeUp = null;
+    steered = true;
     if (dx || dy) view.panBy(dx, dy);
     if (factor !== 1) view.zoomBy(factor, x, y);
     onChange();
@@ -452,7 +487,8 @@ export function createSession({
       showSelection();
     }
     // Also when the tool was on already: a tap on an item switches to it without moving the camera.
-    if (tool === 'stuff' && sel) comeClose();
+    // A player who moved the camera chose how large things are drawn.
+    if (tool === 'stuff' && sel) comeClose(steered);
     else if (tool === 'rooms' && closeUp) showAll();
     onChange();
   }
@@ -534,6 +570,163 @@ export function createSession({
     showSelection();
   }
 
+  // --- all houses ---
+
+  function stored() {
+    const { houses = [], problem } = ask(() => store.list());
+    return { houses, problem };
+  }
+
+  function lastRemoved() {
+    try {
+      return store.removed();
+    } catch (e) {
+      report(e);
+      return null;
+    }
+  }
+
+  /**
+   * Every house for the list, the open one as it is now. `kept` is false for an open house that is not in
+   * the store: a new one nobody has changed, or one that could not be saved. `full` tells that a house waits
+   * for space; it takes the place of the next one that is removed, which then cannot come back.
+   */
+  function houses() {
+    const { houses: found, problem } = stored();
+    const now = { id: house().id, name, house: house(), problem: null, open: true };
+    const list = found.map((h) => (h.id === now.id ? { ...now, kept: true } : { ...h, open: false, kept: true }));
+    if (!list.some((h) => h.open)) list.push({ ...now, kept: false });
+    return { houses: list, problem, removed: lastRemoved(), full: unsaved && trouble === 'full' };
+  }
+
+  /** An empty house with a name that is not in the list. */
+  function freshHouse() {
+    const names = new Set(stored().houses.map((h) => h.name));
+    if (names.size === 0) return model.createHouse();
+    let n = names.size + 1;
+    while (names.has(WORDS.houseName(n))) n++;
+    return model.createHouse({ name: WORDS.houseName(n) });
+  }
+
+  /** Puts another house on the screen. The old one has to be safe, or gone, by now. */
+  function change(next) {
+    begin(next);
+    sel = null;
+    tool = 'rooms';
+    trouble = null;
+    show();
+    showAll();
+    onChange();
+  }
+
+  /** Saves what is not stored yet before the open house goes. A failure is told with `words`. */
+  function secured(words) {
+    const problem = unsaved ? put() : null;
+    if (problem) {
+      explain(words, problem);
+      onChange();
+    }
+    return !problem;
+  }
+
+  function newHouse() {
+    dragCancel();
+    if (mode !== 'build' || !secured(WORDS.stay)) return false;
+    change(freshHouse());
+    return true;
+  }
+
+  /** True when that house is open afterwards. */
+  function openHouse(id) {
+    dragCancel();
+    if (mode !== 'build') return false;
+    if (id === house().id) return true;
+    if (!secured(WORDS.stay)) return false;
+    const { house: next, problem } = ask(() => store.open(id));
+    if (!next) {
+      explain(WORDS.open, problem);
+      return false;
+    }
+    change(next);
+    return true;
+  }
+
+  /** True when the house has the new name, stored or not. */
+  function renameHouse(id, text) {
+    dragCancel();
+    if (mode !== 'build') return false;
+    const wanted = tidyName(text);
+    if (!wanted) {
+      say(WORDS.noName);
+      return false;
+    }
+    if (id !== house().id) return renameOther(id, wanted);
+    if (wanted === name) return true;
+    const next = attempt(() => model.renameHouse(house(), wanted), WORDS.oops);
+    if (!next) return false;
+    name = next.name;
+    unsaved = true;
+    show();
+    trouble = null; // so a failure is told, also after an earlier one
+    save();
+    onChange();
+    return true;
+  }
+
+  function renameOther(id, wanted) {
+    const list = stored();
+    const entry = byId(list.houses, id);
+    if (!entry?.house) {
+      explain(WORDS.rename, entry?.problem ?? list.problem ?? 'missing');
+      return false;
+    }
+    const next = attempt(() => model.renameHouse(entry.house, wanted), WORDS.oops);
+    if (!next) return false;
+    const { ok, problem } = ask(() => store.save(next));
+    if (!ok) explain(WORDS.rename, problem);
+    // Saving made that one the house to start with next time; this puts the open one back.
+    else ask(() => store.open(house().id));
+    return ok;
+  }
+
+  /** True when the house is gone. When it was the open one, the next in the list opens, or a new one. */
+  function removeHouse(id) {
+    dragCancel();
+    if (mode !== 'build') return false;
+    const wasOpen = id === house().id;
+    if (wasOpen && !secured(WORDS.keep)) return false;
+    const list = stored().houses;
+    const { ok, problem } = ask(() => store.remove(id));
+    if (!ok) {
+      explain(WORDS.notRemoved, problem);
+      return false;
+    }
+    if (wasOpen) {
+      const at = list.findIndex((h) => h.id === id);
+      change(firstToOpen([...list.slice(at + 1), ...list.slice(0, at).reverse()]) ?? freshHouse());
+    } else if (unsaved && !put()) {
+      say(WORDS.saved); // there is space again
+      onChange();
+    }
+    return true;
+  }
+
+  function firstToOpen(list) {
+    for (const { id } of list) {
+      const next = ask(() => store.open(id)).house;
+      if (next) return next;
+    }
+    return null;
+  }
+
+  /** Puts the last removed house back in the list. */
+  function bringBack() {
+    const { ok, problem } = ask(() => store.restore());
+    if (ok) say(WORDS.isBack);
+    else explain(WORDS.restore, problem);
+    return ok;
+  }
+
   return {
     start,
     gestures: {
@@ -549,6 +742,7 @@ export function createSession({
     setPattern(id) { patternId = id; onChange(); },
     setPart(p) { part = p; onChange(); },
     enterWalk, exitWalk, look, walk, movePets, toggleTime, retrySave, targetRoom, reframe,
+    houses, newHouse, openHouse, renameHouse, removeHouse, bringBack,
     /** Saves edits that have not reached the store yet. */
     flush() { if (unsaved) { save(); onChange(); } },
     /** Screen rectangle of the selected thing while its buttons may show, else null. */
@@ -560,7 +754,7 @@ export function createSession({
     },
     get state() {
       return {
-        mode, tool, sel, paintId, patternId, part, time, saveOk,
+        mode, tool, sel, paintId, patternId, part, time, saveOk: !trouble,
         hasPets: !!pets,
         dragging: drag?.kind ?? null,
         canUndo: history.canUndo, canRedo: history.canRedo,

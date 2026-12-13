@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHouseScene } from '../../src/view/scene.js';
 import { WORDS } from '../../src/ui/words.js';
+import { createStore } from '../../src/model/store.js';
 import { GROUPS, ITEMS, PAINTS, PATTERNS } from '../../src/model/catalog.js';
 
 const WIDTH = 320;
@@ -29,6 +30,13 @@ class Node_ extends EventTarget {
     return top ? { left: 8, top: 8, right: 312, bottom: 64 } : { left: 0, top: 0, right: WIDTH, bottom: HEIGHT - 72 };
   }
   setPointerCapture() {}
+  focus() { doc.activeElement = this; }
+  blur() { doc.activeElement = null; this.dispatchEvent(new Event('blur')); }
+  select() { this.selected = true; }
+  /** Understands lists of tag and class names. */
+  closest(selector) {
+    return selector.split(', ').some((s) => (s[0] === '.' ? this.className.split(' ').includes(s.slice(1)) : this.tag === s)) ? this : null;
+  }
   getContext() { return null; }
   *all() { yield this; for (const c of this.children) yield* c.all(); }
 }
@@ -49,7 +57,15 @@ Object.assign(globalThis, {
   cancelAnimationFrame: () => { frames.length = 0; },
   ResizeObserver: class { observe() {} },
 });
-win.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v); } };
+win.localStorage = {
+  get length() { return store.size; },
+  key: (n) => [...store.keys()][n] ?? null,
+  getItem: (k) => store.get(k) ?? null,
+  setItem: (k, v) => { store.set(k, v); },
+  removeItem: (k) => { store.delete(k); },
+};
+let scrolls = 0;
+win.scrollTo = () => { scrolls++; };
 performance.now = () => clock;
 
 const { error } = console;
@@ -107,7 +123,9 @@ const view = {
 ids.ui.replaceChildren();
 startApp(view);
 runFrames();
-const saved = () => JSON.parse(store.get('crea-live.house'));
+const houses = createStore(win.localStorage);
+const saved = () => houses.load().house;
+const kept = () => JSON.stringify([...store]);
 const middle = () => {
   const r = saved().rooms[0];
   return view.toScreen(r.x + r.w / 2, r.z + r.d / 2);
@@ -117,14 +135,20 @@ test('the page ignores browser zoom, menus, selection and scrolling', () => {
   for (const type of ['gesturestart', 'gesturechange', 'gestureend', 'contextmenu', 'selectstart', 'dblclick']) {
     assert.ok(fire(doc, type).defaultPrevented, type);
   }
-  const card = new Node_('div');
-  card.closest = (s) => s === '.scroll';
+  const card = Object.assign(new Node_('div'), { className: 'cards scroll' });
   const ground = new Node_('div');
-  ground.closest = () => null;
   assert.ok(fire(doc, 'touchmove', { target: ground, touches: [1] }).defaultPrevented);
   assert.ok(!fire(doc, 'touchmove', { target: card, touches: [1] }).defaultPrevented, 'cards scroll');
   assert.ok(fire(doc, 'touchmove', { target: card, touches: [1, 2] }).defaultPrevented, 'but do not zoom');
   assert.ok(fire(ids.view, 'touchstart').defaultPrevented);
+});
+
+test('a name that is being typed can be selected, pasted into and moved through, but not zoomed', () => {
+  const input = new Node_('input');
+  for (const type of ['contextmenu', 'selectstart', 'dblclick']) assert.ok(!fire(doc, type, { target: input }).defaultPrevented, type);
+  assert.ok(!fire(doc, 'touchmove', { target: input, touches: [1] }).defaultPrevented);
+  assert.ok(fire(doc, 'touchmove', { target: input, touches: [1, 2] }).defaultPrevented);
+  assert.ok(fire(doc, 'gesturestart', { target: input }).defaultPrevented);
 });
 
 test('walking with no rooms offers the room cards', () => {
@@ -169,7 +193,7 @@ test('turning the phone, hiding the page or a lost finger ends a drag without an
   ];
   for (const end of ends) {
     clock += 1000;
-    const before = store.get('crea-live.house');
+    const before = kept();
     const p = middle();
     finger('pointerdown', 1, p.x, p.y);
     finger('pointermove', 1, p.x + 90, p.y + 90);
@@ -180,7 +204,7 @@ test('turning the phone, hiding the page or a lost finger ends a drag without an
     assert.equal(busy.at(-1), false);
     finger('pointermove', 1, p.x + 120, p.y + 120);
     finger('pointerup', 1, p.x + 120, p.y + 120);
-    assert.equal(store.get('crea-live.house'), before);
+    assert.equal(kept(), before);
   }
 });
 
@@ -274,12 +298,12 @@ test('turning the phone after the app came close to a room frames that room agai
 });
 
 test('a double tap on the way out does not press what appears under the finger', () => {
-  const before = store.get('crea-live.house');
+  const before = kept();
   click('Back to building');
   assert.equal(doc.body.dataset.mode, 'build');
   clock -= 1000;
   fire(labelled('Undo'), 'click');
-  assert.equal(store.get('crea-live.house'), before);
+  assert.equal(kept(), before);
 });
 
 const cardLabels = () => classed('cards').children.map((n) => n.attrs['aria-label']);
@@ -441,6 +465,63 @@ test('day and night can be switched with a thumb on the joystick, once per tap',
   click('Back to building');
 });
 
+test('a swipe from the day and night button looks around like one beside it, also with a thumb on the joystick', () => {
+  click('Walk in my house');
+  const b = classed('time');
+  const { yaw } = walkers.at(-1);
+  const turned = () => walkers.at(-1).yaw - yaw;
+  const swipe = (id, target, to) => {
+    clock += 1000;
+    finger('pointerdown', id, 270, 500, target);
+    for (let x = 260; x >= to; x -= 10) finger('pointermove', id, x, 500, target);
+    finger('pointerup', id, to, 500, target);
+    finger('lostpointercapture', id, to, 500, target);
+  };
+  swipe(1, ids.view, 170);
+  const want = turned();
+  assert.ok(want > 0.1);
+  const before = times.length;
+  for (const thumb of [false, true]) {
+    if (thumb) {
+      clock += 1000;
+      finger('pointerdown', 7, 60, 480);
+      finger('pointermove', 7, 60, 420);
+    }
+    const from = turned();
+    swipe(2, b, 170);
+    assert.ok(Math.abs(turned() - from - want) < 1e-9, 'as far as beside the button');
+    fire(b, 'click');
+    assert.equal(times.length, before, 'no tap');
+    assert.equal(classed('stick').classes.has('on'), thumb);
+    const still = turned();
+    finger('pointermove', 2, 100, 500, b);
+    assert.equal(turned(), still, 'the finger is up');
+    clock += 1000;
+    finger('pointerdown', 3, 270, 500, b);
+    finger('pointermove', 3, 275, 504, b);
+    finger('pointerup', 3, 275, 504, b);
+    assert.equal(times.length % 2, (before + 1) % 2, 'a tap with a little wobble still switches');
+    assert.equal(turned(), still);
+    clock += 1000;
+    fire(b, 'click');
+    times.length = before;
+  }
+  finger('pointerup', 7, 60, 420);
+  finger('pointerdown', 2, 270, 500, b);
+  finger('pointermove', 2, 200, 500, b);
+  finger('pointercancel', 2, 200, 500, b);
+  const { yaw: rest } = walkers.at(-1);
+  finger('pointermove', 2, 100, 500, b);
+  assert.equal(walkers.at(-1).yaw, rest, 'a cancelled swipe is over');
+  clock += 1000;
+  finger('pointerdown', 4, 270, 300);
+  finger('pointermove', 4, 250, 300);
+  assert.notEqual(walkers.at(-1).yaw, rest, 'and leaves looking free for another finger');
+  finger('pointerup', 4, 250, 300);
+  click('Back to building');
+  assert.deepEqual(times.length, before);
+});
+
 test('frames keep coming for pets while the walker stands still, and stop when the app is hidden or the walk ends', () => {
   click('Furniture');
   click('Add furniture');
@@ -469,4 +550,270 @@ test('frames keep coming for pets while the walker stands still, and stop when t
   assert.equal(pets.at(-1), null);
   runFrames(5);
   assert.equal(frames.length, 0);
+});
+
+// --- my houses ---
+
+const screen = () => classed('houses');
+const cards = () => [...screen().all()].filter((n) => n.className.startsWith('house ') || n.className === 'house');
+const textsIn = (node) => [...node.all()].map((n) => n.textContent).filter(Boolean);
+const cardOf = (name) => {
+  const found = cards().find((c) => textsIn(c).includes(name));
+  assert.ok(found, `no card "${name}"`);
+  return found;
+};
+const press = (node) => { clock += 1000; fire(node, 'click'); clock += 1000; runFrames(); };
+const part = (card, label) => [...card.all()].find((n) => n.attrs['aria-label'] === label);
+const open = (name) => press(cardOf(name).children[0]);
+const names = () => cards().map((c) => textsIn(c).find((t) => ![WORDS.openNow, '🌱', '🩹', '🎁'].includes(t)));
+const submit = () => { clock += 1000; const e = fire(classed('name-form'), 'submit'); clock += 1000; return e; };
+const dismiss = () => { for (let i = 0; i < 9 && !classed('note').hidden; i++) press(classed('note-ok')); };
+
+test('my houses: the list, a new house in one tap, and back in one tap', () => {
+  dismiss();
+  click('My houses');
+  assert.equal(screen().hidden, false);
+  assert.deepEqual(names(), ['My house']);
+  assert.ok(textsIn(cardOf('My house')).includes(WORDS.openNow));
+  assert.equal(cardOf('My house').children[0].attrs['aria-current'], 'true');
+  const rooms = [...cardOf('My house').all()].filter((n) => n.className === 'plan-room');
+  assert.deepEqual(rooms.map((n) => n.style.backgroundColor), saved().rooms.map((r) => PAINTS.find((p) => p.id === r.floor).color));
+  assert.match(rooms[0].style.left, /^[0-9.]+%$/);
+  click('New house');
+  assert.equal(screen().hidden, true);
+  assert.equal(classed('start').hidden, false, 'it is empty');
+  click('Add a room');
+  click('Kitchen');
+  assert.equal(saved().name, 'House 2');
+  click('My houses');
+  assert.deepEqual(names(), ['My house', 'House 2']);
+  open('My house');
+  assert.equal(screen().hidden, true);
+  assert.equal(saved().name, 'My house');
+  assert.equal(labelled('Undo').disabled, true);
+  click('My houses');
+  open('My house');
+  assert.equal(screen().hidden, true, 'the open house is just shown again');
+  click('My houses');
+  click('Go back');
+  assert.equal(screen().hidden, true);
+});
+
+test('the furniture group last used for a room does not carry over to the room with the same id in another house', () => {
+  const pressed = () => GROUPS.find((g) => groupButton(g.id).attrs['aria-pressed'] === 'true').id;
+  click('Furniture');
+  click('Add furniture');
+  openGroup('fun');
+  click('Close');
+  click('Add furniture');
+  assert.equal(pressed(), 'fun');
+  click('Close');
+  click('My houses');
+  open('House 2');
+  assert.equal(saved().rooms[0].id, 'r1');
+  click('Furniture');
+  click('Add furniture');
+  assert.equal(pressed(), 'cook');
+  click('Close');
+});
+
+test('a double tap that opens a screen or a house does not press what appears under the finger', () => {
+  click('My houses');
+  clock += 1000;
+  fire(part(cardOf('My house'), WORDS.remove), 'click');
+  assert.equal(classed('houses-title').textContent, WORDS.removing);
+  fire(classed('really'), 'click');
+  assert.equal(classed('houses-title').textContent, WORDS.removing, 'too soon');
+  click('Go back');
+  clock += 1000;
+  fire(cardOf('My house').children[0], 'click');
+  fire(labelled('Walk in my house'), 'click');
+  assert.equal(doc.body.dataset.mode, 'build');
+  clock += 1000;
+});
+
+test('typing a name: the keyboard opens at once, its key or the button gives the name, and the cross keeps the old one', () => {
+  click('My houses');
+  click('New house');
+  click('My houses');
+  assert.equal(part(cardOf('House 3'), WORDS.remove), undefined, 'not stored, so nothing to remove');
+  click('Go back');
+  click('My houses');
+  clock += 1000;
+  fire(part(cardOf('House 2'), 'Change the name'), 'click');
+  const input = classed('name-input');
+  assert.equal(doc.activeElement, input, 'during the tap');
+  assert.equal(input.value, 'House 2');
+  assert.equal(input.attrs.maxlength, '24');
+  input.value = '   ';
+  assert.ok(submit().defaultPrevented);
+  assert.equal(classed('toast').textContent, WORDS.noName);
+  assert.equal(classed('name-input'), input, 'still typing');
+  assert.equal(doc.activeElement, input);
+  const sneaky = '<b>Hi</b>';
+  input.value = sneaky;
+  scrolls = 0;
+  submit();
+  assert.equal(doc.activeElement, null, 'the keyboard closes');
+  assert.equal(scrolls, 1, 'and the page is moved back');
+  assert.deepEqual(names().slice(0, 2), ['My house', sneaky], 'a name is only text');
+  press(part(cardOf(sneaky), 'Change the name'));
+  classed('name-input').value = 'Nope';
+  click('Go back');
+  assert.equal(doc.activeElement, null);
+  assert.deepEqual(names().slice(0, 2), ['My house', sneaky]);
+  press(part(cardOf(sneaky), 'Change the name'));
+  classed('name-input').value = 'Castle';
+  submit();
+  click('Go back');
+});
+
+test('a keyboard that takes height changes neither the name screen nor the zoom', () => {
+  let framed = 0;
+  const { frameHouse } = view;
+  view.frameHouse = () => { framed++; frameHouse(); };
+  click('My houses');
+  press(part(cardOf('Castle'), 'Change the name'));
+  const input = classed('name-input');
+  input.value = 'Cas';
+  // Lower than wide, as a phone held upright can be with its keyboard open.
+  for (const height of [250, HEIGHT]) {
+    Object.assign(globalThis, { innerWidth: WIDTH, innerHeight: height });
+    fire(win, 'resize');
+    runFrames(2);
+    assert.equal(classed('name-input'), input);
+    assert.equal(input.value, 'Cas');
+    assert.equal(doc.activeElement, input);
+  }
+  assert.equal(framed, 0);
+  click('Go back');
+  click('Go back');
+  view.frameHouse = frameHouse;
+});
+
+test('removing a house asks first, shows which one, and offers it back', () => {
+  click('My houses');
+  open('My house');
+  click('My houses');
+  press(part(cardOf('Castle'), WORDS.remove));
+  const ask = classed('ask');
+  assert.ok(textsIn(ask).includes('Castle'));
+  assert.ok([...ask.all()].some((n) => n.className === 'plan-room'));
+  const order = ask.children.map((n) => n.className);
+  assert.ok(order.indexOf('btn keep') < order.indexOf('btn really'));
+  click(WORDS.keepIt);
+  assert.deepEqual(names(), ['My house', 'Castle']);
+  assert.equal(classed('bring-back'), undefined);
+  press(part(cardOf('Castle'), WORDS.remove));
+  press(classed('really'));
+  assert.deepEqual(names(), ['My house']);
+  assert.ok(textsIn(classed('bring-back')).includes(`${WORDS.bringBack} Castle`));
+  press(part(cardOf('My house'), WORDS.remove));
+  assert.ok(textsIn(classed('ask')).includes(WORDS.lastChance('Castle')), 'only the last one can come back');
+  click('Go back');
+  press(classed('bring-back'));
+  assert.deepEqual(names(), ['My house', 'Castle']);
+  assert.equal(classed('bring-back'), undefined);
+  press(part(cardOf('My house'), WORDS.remove));
+  press(classed('really'));
+  assert.deepEqual(names(), ['Castle']);
+  assert.ok(textsIn(cardOf('Castle')).includes(WORDS.openNow));
+  press(classed('bring-back'));
+  open('My house');
+});
+
+test('houses that cannot be opened say why on their card and have no bin', () => {
+  store.set('crea-live.house.x', '8 0000 {oops');
+  store.set('crea-live.house.y', '9 0000 {"version":999,"name":"Later"}');
+  click('My houses');
+  for (const [name, problem] of [[WORDS.noNameHouse, 'damaged'], ['Later', 'newer-save']]) {
+    const card = cardOf(name);
+    assert.ok(textsIn(card).includes(WORDS.card[problem]));
+    assert.equal(part(card, WORDS.remove), undefined);
+    const before = kept();
+    open(name);
+    assert.equal(screen().hidden, false);
+    assert.equal(classed('note').hidden, false);
+    assert.equal(classed('note-text').textContent, WORDS.open[problem]);
+    dismiss();
+    assert.equal(kept(), before);
+  }
+  store.delete('crea-live.house.x');
+  store.delete('crea-live.house.y');
+  click('Go back');
+});
+
+test('with a full storage every message waits its turn, and the list and the question tell what happens', () => {
+  const { setItem } = win.localStorage;
+  win.localStorage.setItem = (k, v) => {
+    if (v.length > (store.get(k) ?? '').length) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' });
+    store.set(k, v);
+  };
+  click('Rooms');
+  click('Add a room');
+  click('Bathroom');
+  assert.equal(classed('warn').hidden, false);
+  click('My houses');
+  open('Castle');
+  assert.equal(screen().hidden, false, 'it stays here');
+  assert.equal(classed('note-text').textContent, WORDS.save.fullHelp);
+  clock += 10000;
+  runFrames(3);
+  assert.equal(classed('note').hidden, false, 'until it is dismissed');
+  clock += 1000;
+  fire(classed('note-ok'), 'click');
+  assert.equal(classed('note-text').textContent, WORDS.stay.fullHelp);
+  clock += 200;
+  fire(classed('note-ok'), 'click');
+  assert.equal(classed('note').hidden, false, 'a double tap leaves the next message');
+  clock += 200;
+  fire(classed('note-ok'), 'click');
+  assert.equal(classed('note').hidden, true);
+  press(part(cardOf('Castle'), WORDS.remove));
+  assert.ok(textsIn(classed('ask')).includes(WORDS.forGood));
+  click(WORDS.keepIt);
+  press(part(cardOf('Castle'), 'Change the name'));
+  classed('name-input').value = 'A longer name';
+  submit();
+  assert.equal(classed('note-text').textContent, WORDS.rename.full);
+  assert.equal(doc.activeElement, null, 'no keyboard over the message');
+  dismiss();
+  click('Go back');
+  win.localStorage.setItem = setItem;
+  open('Castle');
+  assert.equal(screen().hidden, true);
+  assert.equal(classed('warn').hidden, true);
+});
+
+test('a list that cannot be read says so and still shows the open house', () => {
+  const { key } = win.localStorage;
+  win.localStorage.key = () => { throw new Error('no'); };
+  click('My houses');
+  assert.ok(textsIn(screen()).includes(WORDS.list.unavailable));
+  assert.deepEqual(names(), ['Castle']);
+  win.localStorage.key = key;
+  click('Go back');
+});
+
+test('the buttons in the top row are in the order the stylesheet counts on', () => {
+  assert.deepEqual(classed('top').children.map((n) => n.attrs['aria-label']), [
+    'My houses', 'Undo', 'Redo', 'Not saved. Tap to try again.', 'Walk in my house',
+  ]);
+});
+
+// Last, because it starts the app a second time.
+test('a browser that blocks storage still starts the app, and the first change tells that nothing is kept', () => {
+  dismiss();
+  ids.ui.replaceChildren();
+  Object.defineProperty(win, 'localStorage', { get() { throw new Error('blocked'); } });
+  startApp(view);
+  clock += 1000;
+  runFrames();
+  click('My houses');
+  assert.equal(cards().length, 1);
+  click('Go back');
+  click('Add a room');
+  click('Bedroom');
+  assert.equal(classed('note-text').textContent, WORDS.save.unavailable);
+  assert.equal(classed('warn').hidden, false);
 });

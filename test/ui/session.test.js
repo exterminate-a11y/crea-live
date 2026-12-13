@@ -21,6 +21,9 @@ function memory(entries = {}) {
     data,
     broken: false,
     writes: 0,
+    get length() { return data.size; },
+    key: (n) => [...data.keys()][n] ?? null,
+    removeItem: (k) => { data.delete(k); },
     getItem: (k) => data.get(k) ?? null,
     setItem(k, v) {
       if (this.broken) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' });
@@ -377,35 +380,31 @@ test('flush writes nothing when everything is saved already', () => {
   assert.equal(r.storage.writes, writes);
 });
 
-test('a damaged save is told, left alone until the first edit, and then kept as a copy', () => {
-  const storage = memory({ 'crea-live.house': '{oops' });
-  const r = rig({ storage });
-  assert.deepEqual(r.told, [WORDS.load.damaged]);
-  r.session.flush();
-  assert.equal(storage.data.get('crea-live.house'), '{oops');
-  r.session.addRoom('bedroom');
-  assert.equal(r.session.state.saveOk, true);
-  assert.ok([...storage.data.entries()].some(([k, v]) => k !== 'crea-live.house' && v === '{oops'));
-});
-
-test('a save from a newer version is told and stays untouched', () => {
-  const text = '{"version":999,"rooms":[]}';
-  const storage = memory({ 'crea-live.house': text });
-  const r = rig({ storage });
-  assert.deepEqual(r.told, [WORDS.load['newer-save']]);
-  r.session.addRoom('bedroom');
-  r.session.retrySave();
-  r.session.flush();
-  assert.deepEqual([...storage.data], [['crea-live.house', text]]);
-  assert.equal(r.session.state.saveOk, false);
+test('a house that cannot be read is told and stays as it is, and what is built next is saved beside it', () => {
+  for (const [problem, text] of [['damaged', '{oops'], ['newer-save', '{"version":999,"rooms":[]}']]) {
+    const storage = memory({ 'crea-live.house.house-a': `1 0000 ${text}`, 'crea-live.open': 'house-a' });
+    const before = JSON.stringify([...storage.data]);
+    const r = rig({ storage });
+    assert.deepEqual(r.told, [WORDS.load[problem]]);
+    assert.equal(r.session.state.saveOk, true, 'nothing waits to be saved');
+    r.session.flush();
+    assert.equal(JSON.stringify([...storage.data]), before);
+    r.session.addRoom('bedroom');
+    assert.equal(r.session.state.saveOk, true);
+    assert.equal(storage.data.get('crea-live.house.house-a'), `1 0000 ${text}`);
+    const again = rig({ storage });
+    assert.deepEqual(again.told, []);
+    assert.equal(again.session.house.rooms.length, 1);
+    assert.equal(again.session.house.name, 'House 2');
+  }
 });
 
 test('storage that throws is told, not swallowed', () => {
   const boom = () => { throw new Error('no'); };
-  const r = rig({ storage: { getItem: boom, setItem: boom } });
+  const r = rig({ storage: { ...memory(), getItem: boom, setItem: boom, key: boom, length: 1 } });
   assert.deepEqual(r.told, [WORDS.load.unavailable]);
   assert.equal(r.session.state.saveOk, false);
-  const odd = rig({ store: { load: boom, save: boom } });
+  const odd = rig({ store: { load: boom, save: boom, list: boom, removed: boom } });
   odd.session.addRoom('bedroom');
   assert.ok(odd.told.length >= 1);
   assert.ok(odd.errors.length >= 1);
@@ -746,7 +745,7 @@ test('a small room with large cells is close enough, however little of the scree
 test('the app never calls a room too small right after coming close to it', () => {
   for (const [width, height] of SCREENS) for (let w = 3; w <= 12; w++) for (let d = 3; d <= 12; d++) {
     const r = ready({ storage: built([0, 0, w, d], [w, 0, 12, 12], [w + 12, 0, 12, 12]), width, height });
-    r.pinch(0.5);
+    r.view.zoomBy(0.5, 160, 280); // not by the player
     r.choose({ roomId: 'r1' });
     assert.deepEqual(r.during(() => r.session.setTool('stuff')), ['r1'], `${w}x${d}`);
     assert.deepEqual(r.during(() => r.session.setTool('stuff')), [], `${w}x${d} on ${width}x${height}`);
@@ -780,6 +779,59 @@ test('the furniture tool comes close to a selected item, also when the tool is o
   assert.equal(r.session.state.tool, 'stuff');
   assert.deepEqual(r.during(() => r.session.setTool('stuff')), ['r2']);
   assert.deepEqual(r.during(() => r.session.setTool('stuff')), []);
+});
+
+test('after the player moved the camera the furniture tool zooms only to something out of sight', () => {
+  const moves = {
+    pan: (r) => r.session.gestures.pan({ dx: 5, dy: 0, target: {}, first: true }),
+    pinch: (r) => r.pinch(0.9),
+    'two-finger slide': (r) => r.pinch(1, 5, 5),
+  };
+  const small = (r) => {
+    const { x0, x1 } = r.session.selectionRect();
+    return (x1 - x0) / 312 < 0.5;
+  };
+  for (const [name, move] of Object.entries(moves)) for (const what of ['room', 'item']) {
+    const start = () => {
+      const r = ready({ storage: fiveRooms() });
+      r.choose({ roomId: 'r2' });
+      r.session.addItem('lamp');
+      const itemId = lastItem(r).id;
+      r.session.setTool('rooms');
+      r.choose({ roomId: 'r2' });
+      if (what === 'item') r.choose({ roomId: 'r2', itemId });
+      assert.ok(small(r));
+      return r;
+    };
+    const control = start();
+    assert.deepEqual(control.during(() => control.session.setTool('stuff')), ['r2'], 'the app moved the camera last');
+    const r = start();
+    move(r);
+    assert.deepEqual(r.during(() => r.session.setTool('stuff')), [], `${what} after a ${name}`);
+    r.choose({ roomId: 'r2' });
+    assert.deepEqual(r.during(() => r.session.setTool('stuff')), [], 'also another thing');
+    assert.deepEqual(r.during(() => r.session.addItem('lamp')), ['r2'], 'a new item still comes close');
+    r.session.setTool('rooms');
+    r.choose({ roomId: 'r3' });
+    assert.deepEqual(r.during(() => r.session.setTool('stuff')), ['r3'], 'the app moved the camera since');
+    const away = start();
+    move(away);
+    for (let i = 0; i < 8; i++) away.pinch(1.5);
+    away.pinch(1, -700, 0);
+    away.pinch(1, -700, 0);
+    assert.deepEqual(away.during(() => away.session.setTool('stuff')), ['r2'], `${what} out of sight after a ${name}`);
+  }
+});
+
+test('once adding an item moved the camera, a pan before that no longer counts', () => {
+  const r = ready({ storage: built([0, 0, 12, 12], [12, 0, 3, 3]) });
+  r.session.gestures.pan({ dx: 5, dy: 0, target: {}, first: true });
+  r.choose({ roomId: 'r1' });
+  assert.deepEqual(r.during(() => r.session.setTool('stuff')), []);
+  r.view.zoomBy(0.5, 160, 280);
+  assert.deepEqual(r.during(() => r.session.addItem('lamp')), ['r1']);
+  r.choose({ roomId: 'r2' });
+  assert.deepEqual(r.during(() => r.session.setTool('stuff')), ['r2'], 'the small room beside it');
 });
 
 test('with nothing selected the furniture tool leaves the camera alone', () => {
@@ -923,4 +975,58 @@ test('after coming close every item has its turn and bin buttons, on each screen
       assert.deepEqual(Object.keys(spots), ['turn', 'bin'], `${w}x${d} on ${width}x${height} at ${x},${z}`);
     }
   }
+});
+
+// --- things that cover each other ---
+
+/** A living room with things at the same spot; each one is [kind, x, z]. */
+function piled(...things) {
+  const rooms = [{ id: 'r1', type: 'living', x: 0, z: 0, w: 7, d: 6, wall: 'mint', floor: 'wood', wallPattern: 'plain', floorPattern: 'plain' }];
+  const items = things.map(([kind, x, z], i) => ({ id: `i${i + 2}`, kind, roomId: 'r1', x, z, rot: 0 }));
+  return memory({ 'crea-live.house': toJSON({ ...createHouse(), nextId: items.length + 2, rooms, items }) });
+}
+
+test('with the furniture tool, tapping the chosen thing again goes through everything at that spot', () => {
+  const r = rig({ storage: piled(['roundrug', 3, 3], ['table', 3, 3], ['lamp', 6, 1]) });
+  r.session.setTool('stuff');
+  const chosen = () => r.session.house.items.find((i) => i.id === r.session.state.sel?.itemId)?.kind;
+  const seen = [];
+  for (let i = 0; i < 5; i++) {
+    r.tap(r.item(1));
+    seen.push(chosen());
+  }
+  assert.deepEqual(seen, ['table', 'roundrug', 'table', 'roundrug', 'table']);
+  for (let i = 0; i < 3; i++) {
+    r.tap(r.item(2));
+    assert.equal(chosen(), 'lamp', 'a single thing stays chosen');
+  }
+  r.tap(r.item(1));
+  assert.equal(chosen(), 'table', 'coming from elsewhere starts at the top');
+  r.tap(r.item(1));
+  const from = r.item(0);
+  r.drag(from, plus(from, cells(r, -1.5, 0)));
+  assert.deepEqual(r.session.house.items.map((i) => i.x), [1.5, 3, 6], 'the rug moves without the table');
+});
+
+test('the next thing comes from the stack the view gives; without one the thing stays chosen', () => {
+  const r = rig({ storage: piled(['roundrug', 3, 3], ['table', 3, 3], ['lamp', 6, 1]) });
+  r.session.setTool('stuff');
+  const tap = (itemId, stack) => {
+    const { pick } = r.view;
+    r.view.pick = () => ({ itemId, roomId: 'r1', x: 3, z: 3, ...(stack && { stack }) });
+    r.tap([100, 200]);
+    r.view.pick = pick;
+    return r.session.state.sel.itemId;
+  };
+  assert.equal(tap('i3', ['i4', 'i3', 'i2']), 'i3');
+  assert.equal(tap('i3', ['i4', 'i3', 'i2']), 'i2');
+  assert.equal(tap('i2', ['i4', 'i3', 'i2']), 'i4', 'it wraps around');
+  assert.equal(tap('i4'), 'i4');
+  assert.equal(tap('i4'), 'i4', 'no stack');
+  assert.equal(tap('i4', ['i2', 'i3']), 'i4', 'a stack without it');
+  r.session.setTool('rooms');
+  r.tap(r.item(1));
+  assert.deepEqual(r.session.state.sel, { roomId: 'r1' });
+  r.tap(r.item(1));
+  assert.deepEqual(r.session.state.sel, { itemId: 'i3' }, 'the room tool gives the thing on top');
 });

@@ -70,7 +70,68 @@ test('the joystick has a size, and phones held sideways get the bar on the right
   const rules = parse(source);
   const body = (list, name) => list.filter((rule) => rule.name === name).map((rule) => rule.body).join(';');
   assert.match(body(rules, '.stick'), /position: absolute;[\s\S]*width: 128px;\s*height: 128px;/);
-  const wide = rules.find((rule) => rule.name.includes('orientation: landscape')).rules;
+  const wide = rules.find((rule) => rule.name === '@media (orientation: landscape) and (max-height: 560px)').rules;
   assert.match(body(wide, '.bar'), /flex-direction: column;/);
   assert.match(body(wide, '.bar'), /left: auto;/);
+});
+
+/** Does one part of a media query, such as `(max-width: 399px)`, hold on a screen of this size? */
+function holds(condition, width, height) {
+  const [, name, value] = /^\(([a-z-]+): ([a-z0-9]+)(?:px)?\)$/.exec(condition) ?? assert.fail(condition);
+  if (name === 'orientation') return value === (width > height ? 'landscape' : 'portrait');
+  if (name === 'prefers-reduced-motion') return false;
+  return { 'max-width': width, 'max-height': height }[name] <= parseInt(value, 10);
+}
+
+/** The last value given to a property by rules with exactly one of these selectors. */
+function value(property, selectors, width, height) {
+  const found = [];
+  const visit = (rules) => {
+    for (const { name, body, rules: inner } of rules) {
+      if (name.startsWith('@media')) {
+        const some = name.slice(7).split(', ').some((query) => query.split(' and ').every((c) => holds(c, width, height)));
+        if (some) visit(inner);
+      } else if (name.split(',').some((s) => selectors.includes(s.trim()))) {
+        for (const line of body.split(';')) if (line.split(':')[0].trim() === property) found.push(line.split(':')[1].trim());
+      }
+    }
+  };
+  visit(parse(source));
+  return found.at(-1);
+}
+
+// Wider than measured on a phone, so there is some air.
+const ICON = 35;
+const WALK_WORD = 48;
+
+test('the top row fits on narrow phones, with and without the warning button, also while painting on its side', () => {
+  const screens = [[320, 568], [360, 640], [375, 667], [390, 844], [412, 915], [568, 320], [640, 360], [667, 375]];
+  for (const [width, height] of screens) for (const painting of [false, true]) for (const warning of [false, true]) {
+    const sideways = width > height;
+    const px = (...args) => parseInt(value(...args, width, height), 10);
+    const btn = px('--btn', [':root']);
+    const edge = px('--gap', [':root']);
+    const taken = !sideways ? edge : edge + px('--bar', [':root']) + (painting ? px('--tray', [':root']) : 0);
+    const space = width - edge - taken;
+    const own = value('gap', ['.top'], width, height);
+    const gap = own === 'var(--gap)' ? edge : parseInt(own, 10);
+    const padding = value('padding', ['.go', '.top .go', ...(painting ? ['[data-tool="paint"] .top .go'] : [])], width, height).split(' ').map((n) => parseInt(n, 10));
+    const hidden = warning && value('display', ['.warn:not([hidden]) ~ .go .words'], width, height) === 'none';
+    const walk = Math.max(btn, padding[1] + padding[3] + ICON + (hidden ? 0 : px('gap', ['.btn']) + WALK_WORD));
+    const round = warning ? 4 : 3;
+    const used = round * btn + round * gap + walk;
+    assert.equal(btn, 56);
+    assert.ok(gap >= 5);
+    assert.ok(used <= space, `${used} of ${space} px on ${width}x${height}${painting ? ', painting' : ''}${warning ? ', warning' : ''}`);
+  }
+});
+
+test('a name can be typed in Safari: selecting is on, and the text is large enough not to zoom', () => {
+  assert.equal(value('-webkit-user-select', ['*', '.name-input'], 320, 568), 'text');
+  assert.equal(value('user-select', ['*', '.name-input'], 320, 568), 'text');
+  assert.ok(parseInt(value('font-size', ['.name-input'], 320, 568), 10) >= 16);
+});
+
+test('floor plans have the shape the rooms are worked out for', () => {
+  assert.equal(value('aspect-ratio', ['.plan'], 320, 568), '3 / 2');
 });
