@@ -793,6 +793,21 @@ test('a house seen to be gone from storage is set aside when another house is th
   }
 });
 
+test('a house that was gone when the tab was left, and could not be stored again, is set aside the next time', () => {
+  const { storage, a, stored } = twoTabs();
+  a.session.catchUp();
+  a.session.enterWalk();
+  storage.data.delete(STORED);
+  storage.broken = true;
+  a.session.flush();
+  storage.broken = false;
+  const other = fiveRooms().getItem(STORED);
+  storage.data.set(STORED, other);
+  a.session.flush();
+  assert.equal(stored(), other);
+  assert.deepEqual(copies(storage), [toJSON(a.session.house)]);
+});
+
 test('the button named in the message keeps the house on the screen', () => {
   const { storage, a, b } = twoTabs();
   storage.broken = true;
