@@ -2,11 +2,12 @@
 // so one that is missing from the table below fails the test.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createView } from '../../src/view/view.js';
+import * as entry from '../../src/view/view.js';
 import { ViewError } from '../../src/view/errors.js';
 import { addItem } from '../../src/model/house.js';
 import { bigHouse } from './helpers.js';
 
+const { createView } = entry;
 const pet = addItem(bigHouse(3, 6), 'cat', 'r1');
 const house = pet.house;
 const [room, next] = house.rooms;
@@ -17,7 +18,9 @@ const throwing = (key) => Object.defineProperty({}, key, { enumerable: true, get
 const hostile = new Proxy({}, { get: boom, has: boom, ownKeys: boom, getPrototypeOf: boom, getOwnPropertyDescriptor: boom });
 const revoked = Proxy.revocable([], {});
 revoked.revoke();
-const BAD = [undefined, null, '', 0, -1, false, true, NaN, Infinity, -Infinity, 'x', '1', 42, 1.5, 10n, Symbol('s'), [], [1], {}, () => {}, new Date(0), hostile, revoked.proxy,
+const cyclic = {};
+cyclic.self = cyclic;
+const BAD = [cyclic, undefined, null, '', 0, -1, false, true, NaN, Infinity, -Infinity, 'x', '1', 42, 1.5, 10n, Symbol('s'), [], [1], {}, () => {}, new Date(0), hostile, revoked.proxy,
   ...['rooms', 'roomId', 'itemId', 'x', 'length'].map(throwing)];
 
 // What each argument accepts from the list above.
@@ -112,6 +115,7 @@ function furnish({ view }) {
 }
 
 test('the table has every function of the view with all its arguments', () => {
+  assert.deepEqual(Object.keys(entry), ['createView']);
   const { view } = open();
   assert.deepEqual(Object.keys(view).sort(), Object.keys(TABLE).sort());
   for (const [name, args] of Object.entries(TABLE)) assert.equal(view[name].length, args.length, name);
