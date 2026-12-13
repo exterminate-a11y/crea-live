@@ -15,9 +15,7 @@ const MAX_PIXEL_RATIO = 2;
 // When movement is slow the picture gets coarser, one step at a time, down to one pixel per CSS pixel.
 const COARSER = [1.5, 1];
 const SLOW_MS = 40; // under 25 frames a second; phones saving battery run at 30 and are left alone
-const PAUSE_MS = 1000; // longer than this, the page was in the background
-const SAMPLE = 24; // pictures looked at before deciding
-const BUSY_MS = 1000; // the same while busy, as time, so that slow frames do not take longer to notice
+const SAMPLE_MS = 1000; // drawing time looked at before deciding
 
 // Throws a ViewError with code 'NO_WEBGL' when 3D cannot start.
 // `makeRenderer` is for tests, which have no WebGL.
@@ -38,10 +36,9 @@ export function createView(canvas, makeRenderer = (options) => new WebGLRenderer
   let ratio = 0;
   let sized = false;
   let cap = MAX_PIXEL_RATIO;
-  let timing = false;
-  let times = [];
-  let frames = []; // while busy, the time each frame took
-  let last = null; // when the last of them started
+  let timing = false; // a picture is being timed ...
+  let start = null; // ... since then; null when its time will not count
+  let frames = []; // how long pictures took
 
   function changed() {
     dirty = true;
@@ -49,20 +46,16 @@ export function createView(canvas, makeRenderer = (options) => new WebGLRenderer
     asked = true;
     requestAnimationFrame(() => {
       asked = false;
-      if (busy) {
-        changed(); // keeps going until setBusy(false)
-        watchFrames();
-      }
       render();
+      if (busy) changed(); // keeps going until setBusy(false)
     });
   }
 
   function render() {
     if (!dirty || lost || !sized) return;
     dirty = false;
-    const start = performance.now();
+    watchSpeed();
     renderer.render(house.scene, house.prepare());
-    watchSpeed(start);
   }
 
   function coarser() {
@@ -72,42 +65,32 @@ export function createView(canvas, makeRenderer = (options) => new WebGLRenderer
 
   const coarsest = () => !COARSER.some((step) => step < ratio);
 
-  // For pictures that come one at a time: times the step from the start of a picture to the next
-  // animation frame, which comes late when drawing is slow.
-  // The time between pictures would not do: a finger that moves slowly asks for few of them.
-  // The middle value of a sample counts, so single hiccups do not matter.
-  function watchSpeed(start) {
-    if (busy || timing || typeof requestAnimationFrame !== 'function' || coarsest()) return;
+  // Times a picture from its start to the next animation frame, which comes late when drawing is slow.
+  // It counts only when the next picture is asked for by then, as in a drag, a walk or while pets move.
+  // A picture on its own says little about whether the phone keeps up, and a rest is never timed.
+  function watchSpeed() {
+    if (timing || typeof requestAnimationFrame !== 'function' || coarsest()) return;
     timing = true;
+    start = performance.now();
     requestAnimationFrame(() => {
       timing = false;
-      const took = performance.now() - start;
-      if (took > PAUSE_MS) return;
-      times.push(took);
-      if (times.length < SAMPLE) return;
-      const middle = times.sort((a, b) => a - b)[SAMPLE / 2];
-      times = [];
-      if (middle > SLOW_MS) coarser();
+      if (start !== null && asked) judge(performance.now() - start);
     });
   }
 
-  // While busy every frame has a picture, so the time from one frame to the next is what a picture
-  // takes. The longest frame is left out: it may be a hiccup or a visit to another app. The middle
-  // one of the others counts, once they fill a second; of two, that is the shorter one.
-  function watchFrames() {
-    if (coarsest()) return;
-    const now = performance.now();
-    if (last !== null) frames.push(now - last);
-    last = now;
+  // The longest time is left out: it may be a hiccup or a visit to another app. The middle one of the
+  // others counts, once they fill a second; of two, that is the shorter one. Short moves add up.
+  function judge(took) {
+    frames.push(took);
     const rest = [...frames].sort((a, b) => a - b).slice(0, -1);
-    if (rest.length < 2 || rest.reduce((sum, took) => sum + took, 0) < BUSY_MS) return;
+    if (rest.length < 2 || rest.reduce((sum, ms) => sum + ms, 0) < SAMPLE_MS) return;
     frames = [];
     if (rest[(rest.length - 1) >> 1] > SLOW_MS) coarser();
   }
 
   function forgetFrames() {
     frames = [];
-    last = null;
+    start = null;
   }
 
   // Resizing clears the canvas, so the new picture is drawn at once instead of a frame later.
@@ -155,13 +138,12 @@ export function createView(canvas, makeRenderer = (options) => new WebGLRenderer
     setMode(mode) { if (house.setMode(mode)) changed(); },
     setTime(time) { if (house.setTime(time)) changed(); },
     setPets(list) { if (house.setPets(list)) changed(); },
-    // Draws every frame while something is dragged. Pictures that come one at a time, with time to
-    // spare in between, say little about whether the phone keeps up.
+    // Draws every frame while something is dragged, also when the finger is slow, so that slow drawing
+    // is noticed.
     setBusy(next) {
       if (typeof next !== 'boolean') throw new ViewError('BAD_INPUT', 'setBusy needs true or false');
       if (next === busy) return;
       busy = next;
-      last = null; // what came before was no drag; the frames of short drags add up
       if (busy) changed();
     },
     setWalker(walker) { house.setWalker(walker); changed(); },

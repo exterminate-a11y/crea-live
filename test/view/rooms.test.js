@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DOOR_H, doors, WALL_H, WALL_T } from '../../src/model/layout.js';
 import { WALKER_R } from '../../src/model/walk.js';
 import { addRoom, createHouse, paintRoom } from '../../src/model/house.js';
-import { paint } from '../../src/model/catalog.js';
+import { paint, PATTERNS } from '../../src/model/catalog.js';
 import { Color, Raycaster, Vector3 } from '../../vendor/three/three.module.js';
 import { createHouseScene } from '../../src/view/scene.js';
 import { BUILD_WALL_H, FRAME_T, FRAME_W } from '../../src/view/rooms.js';
@@ -211,4 +211,34 @@ test('a door frame goes through both walls in one piece, and no wall ends at the
       assert.ok(!(Math.abs(normal.getZ(i)) > 0.5 && [0, r.d].includes(position.getZ(i))));
     }
   }
+});
+
+// A wall that ends in the surface of a door frame comes through it as a thin line.
+test('no wall ends close behind the inside of a door frame, and every wall reaches under the frame', () => {
+  const [W, D] = [5, 4];
+  const room = (id, x, z, wallPattern) => ({ id, type: 'living', x, z, w: W, d: D, wall: 'purple', floor: 'wood', wallPattern, floorPattern: 'plain' });
+  let seen = 0;
+  for (const pattern of PATTERNS.map((p) => p.id)) for (const time of ['day', 'night']) {
+    for (const [dx, dz] of [...[-3, -2, -1, 0, 1, 2, 3].map((s) => [s, D]), ...[-2, -1, 0, 1, 2].map((s) => [W, s])]) {
+      const two = { version: 2, id: 'h', name: 'H', nextId: 3, rooms: [room('r1', 0, 0, pattern), room('r2', dx, dz, 'plain')], items: [] };
+      const meshes = roomMeshes('walk', two, time), [door] = doors(two), half = door.width / 2;
+      const spot = (along, across, y) => (door.axis === 'x' ? new Vector3(door.x + along, y, door.z + across) : new Vector3(door.x + across, y, door.z + along));
+      const hits = (from, to) => new Raycaster(from, to.clone().sub(from).normalize()).intersectObjects(meshes);
+      for (const side of [-1, 1]) for (const off of [0.005, 0.01, 0.015]) {
+        // Looking in from the room, at the sides and at the top, just in front of the surface of the wall.
+        const eye = spot(0, side * 2, EYE), depth = side * (WALL_T + off);
+        for (const at of [...[-1, 1].flatMap((s) => [0.3, 1, 1.8].map((y) => spot(s * half, depth, y))), ...[-0.4, 0, 0.4].map((s) => spot(s, depth, DOOR_H))]) {
+          const [first, second] = hits(eye, at);
+          assert.ok(first.point.distanceTo(at) < 1e-4);
+          assert.ok(!second || second.distance - first.distance > 0.03, `${pattern} ${time} door at ${door.x},${door.z}: a wall ${second?.distance - first.distance} behind the frame`);
+          seen++;
+        }
+      }
+      for (const side of [-1, 1]) for (const [along, y] of [[-half - FRAME_W * 0.7, 1], [half + FRAME_W * 0.7, 1], [0.1, DOOR_H + FRAME_W * 0.7]]) {
+        const [first, second] = hits(spot(along, side * 2, y), spot(along, 0, y));
+        assert.ok(Math.abs(first.distance - (2 - WALL_T - FRAME_T)) < 1e-4 && Math.abs(second.distance - first.distance - FRAME_T) < 1e-4, 'a wall under the frame');
+      }
+    }
+  }
+  assert.ok(seen > 5000);
 });
