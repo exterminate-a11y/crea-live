@@ -3,7 +3,7 @@
 // old version is open any more; skipWaiting would break that.
 
 // --- written by tools/make-sw.mjs ---
-const VERSION = '0c9f233f58163e05';
+const VERSION = '5f2d542285e181b5';
 const FILES = {
   'css/app.css': 'fec0ca0074137686b52f3cda93991782df20b81678c8b8fb80ac0de6deaf1050',
   'icons/icon-180.png': '8b50e2d0414f6d4122adf4629b988fa449896f9648a765abcf57dc401cbdb00e',
@@ -31,7 +31,7 @@ const FILES = {
   'src/ui/groups.js': '1bbd75eb2e5c73708b77c7bcebaec13267bf004a378af14a7988b9820392dbd5',
   'src/ui/houses.js': 'f57ef854550a52cea4ed68824bb4e70008993acb9c1689d30da6a3e245d17718',
   'src/ui/loop.js': '5fff3b0d77c7c8e6d769f3a9791062fb551fdbd83c56ab2997c8723a96b9be8e',
-  'src/ui/names.js': '33759681c6f75688ea44753caf0bdceac0b1183f5de8410996ca4621b5991122',
+  'src/ui/names.js': 'f3014f437a01604d179d5b9af0905b651b8bf9e351234af34848a1c5b9e9edfa',
   'src/ui/overlay.js': 'a5192c64f28655c651f0b53b81688302c600cd6cb366d4a752a7585010b22ec7',
   'src/ui/plan.js': '7bb03e90dccea05e8d265e3350ca70dbcb6d03ef3c939077caa599a33c8ae338',
   'src/ui/session.js': '62381ae50c93bb8355b1b19d766cbc0fe0434e16f42756f1312f5f6710b5986a',

@@ -766,6 +766,29 @@ test('what was built after a start without storage stays on the screen and becom
   }
 });
 
+test('once it is stored, what was built after a start without storage counts as any other house', () => {
+  const [storage, a] = lateTab();
+  storage.fails = null;
+  a.session.addRoom('bathroom');
+  const { house } = a.session;
+  a.session.catchUp();
+  assert.deepEqual([a.session.house, a.session.state.canUndo, a.letGo], [house, true, 0], 'it is not loaded again');
+});
+
+test('what was built after a start without storage is not thrown away for another house while nothing can be stored', () => {
+  for (const act of [(s) => s.newHouse(), (s) => s.openHouse('mine'), (s) => s.openCopy(toJSON(home('file', 'File', 'bedroom')))]) {
+    const [storage, a] = lateTab();
+    a.session.addRoom('bathroom');
+    const { house } = a.session;
+    assert.equal(act(a.session), false, act.toString());
+    assert.equal(a.session.house, house);
+    assert.deepEqual(a.told, [WORDS.stay.unavailable]);
+    storage.fails = null;
+    a.session.catchUp();
+    assert.deepEqual(homes(storage)[2], house);
+  }
+});
+
 test('the first change itself is kept when the storage works again just before it', () => {
   for (const change of [(s) => s.addRoom('bathroom'), (s) => s.renameHouse(s.house.id, 'Castle')]) {
     const [storage, a, before] = lateTab();

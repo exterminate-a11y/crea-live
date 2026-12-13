@@ -1043,6 +1043,16 @@ test('houses with the same name are told apart on every page and in file names, 
   press(classed('bring-back'));
   assert.deepEqual(shown(), ['Twin', 'Twin 2', 'Twin 3']);
 
+  press(inCard('Twin 2', WORDS.remove));
+  click(WORDS.remove);
+  assert.deepEqual(shown(), ['Twin', 'Twin 3']);
+  assert.ok(textsIn(screen()).includes(`${WORDS.bringBack} Twin 2`), 'the removed one has its number too');
+  press(inCard('Twin 3', WORDS.remove));
+  assert.ok(textsIn(screen()).includes(WORDS.lastChance('Twin 2')));
+  click(WORDS.keepIt);
+  press(classed('bring-back'));
+  assert.deepEqual(shown(), ['Twin', 'Twin 2', 'Twin 3']);
+
   press(inCard('Twin 2', 'Change the name'));
   assert.equal(classed('name-input').value, 'Twin', 'the name it has');
   click('Go back');

@@ -14,7 +14,8 @@ const TYPES = {
   '.webmanifest': 'application/manifest+json',
 };
 
-// In place of sw.js: keeps nothing, and takes away a copy from before. Without it the browser reports an error.
+// In place of sw.js: keeps nothing, and takes an earlier service worker of this address out of use. Without it the
+// browser reports an error.
 const NO_COPY = `self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', () => self.registration.unregister());
 `;

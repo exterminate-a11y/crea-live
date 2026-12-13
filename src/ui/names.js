@@ -7,7 +7,8 @@ const nameOf = ({ name }) => name || WORDS.noNameHouse;
 
 /**
  * `labels(id)` for what `houses()` of the session gives, no two the same. The removed house is counted in its
- * old place, so the others keep their numbers when it goes and when it comes back.
+ * old place, so removing one and bringing it back leaves the other numbers as they were. They can change later,
+ * for example when the next removal drops it for good.
  */
 export function labelsFor({ houses, removed }) {
   const all = [...houses];

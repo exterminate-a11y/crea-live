@@ -121,7 +121,7 @@ Only houses that can be read are offered for saving. The open one is saved as it
 
 ### Houses with the same name
 
-Two houses can have the same name, after a copy was opened or when two tabs changed one house. `src/ui/names.js` tells them apart on My Houses and in the names of saved files: the first in the list is shown with its own name, the next as "My house 2", and so on, past names that houses really have. The house itself keeps its name, because the store takes houses with the same name, rooms and furniture for the same one. The removed house is counted in its old place, so no number changes when it goes or comes back. "Older copies" are shown with their own names, a plan and what is in them.
+Two houses can have the same name, after a copy was opened or when two tabs changed one house. `src/ui/names.js` tells them apart on My Houses and in the names of saved files: the first in the list is shown with its own name, the next as "My house 2", and so on, past names that houses really have. The house itself keeps its name, because the store takes houses with the same name, rooms and furniture for the same one. The removed house is counted in its old place, so removing a house and bringing it back leaves the other numbers as they were. Numbers can change later: when another house is removed, because the one before it is then gone for good, when a house gets another name, and when the open house was removed in another tab. "Older copies" are shown with their own names, a plan and what is in them.
 
 ## View API
 

@@ -25,6 +25,10 @@ test('a number never makes the name of another house, wherever that one is in th
   assert.equal(new Set(labels(names)).size, names.length);
 });
 
+test('numbers close up when the removed house is gone for good', () => {
+  assert.deepEqual(labels(['X'], { id: 'r', name: 'X', place: 1 }), ['X', 'X 2'], 'X, X 2 and X 3 were there; X was removed first and then X 3');
+});
+
 test('numbers stay when a house is removed and when it comes back', () => {
   assert.deepEqual(labels(['X', 'X'], { id: 'r', name: 'X', place: 0 }), ['X 2', 'X 3', 'X']);
   assert.deepEqual(labels(['X', 'X'], { id: 'r', name: 'X', place: 1 }), ['X', 'X 3', 'X 2']);
