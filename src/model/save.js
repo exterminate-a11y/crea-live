@@ -2,9 +2,15 @@
 import { fail } from './errors.js';
 import { asHouse, readHouse, VERSION } from './core.js';
 
-// For each old version, a function that turns its data into the next version's.
-// Version 1 is the first, so there is nothing to migrate yet.
-const MIGRATIONS = new Map([]);
+// For each old version, a function that turns its data into the next version's. The result is checked
+// as a whole afterwards, so a migration passes on parts it does not recognise as they are.
+const MIGRATIONS = new Map([
+  // Version 2 added patterns over the paint.
+  [1, (data) => ({ ...data, version: 2, rooms: mapList(data.rooms, (room) => ({ ...room, wallPattern: 'plain', floorPattern: 'plain' })) })],
+]);
+
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const mapList = (list, change) => (Array.isArray(list) ? list.map((entry) => (isObject(entry) ? change(entry) : entry)) : list);
 
 export const toJSON = (house) => JSON.stringify(asHouse(house));
 

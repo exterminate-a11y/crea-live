@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { ModelError } from '../../src/model/errors.js';
 import { createHistory } from '../../src/model/history.js';
 import { createStore } from '../../src/model/store.js';
+import { createPets } from '../../src/model/pets.js';
 import { buildWorld } from '../../src/model/walk.js';
 import { toJSON } from '../../src/model/save.js';
 import { randomHouse, random, plan } from './helpers.js';
@@ -35,7 +36,7 @@ const options = (ok, accepts = empty) => ({ ok, accepts });
 
 const CONSTANT = 'constant';
 const TABLE = {
-  'catalog.js': { ROOM_TYPES: CONSTANT, ITEMS: CONSTANT, PAINTS: CONSTANT, roomType: [named('kitchen')], itemKind: [named('bed')], paint: [named('red')] },
+  'catalog.js': { ROOM_TYPES: CONSTANT, ITEMS: CONSTANT, PAINTS: CONSTANT, PATTERNS: CONSTANT, GROUPS: CONSTANT, roomType: [named('kitchen')], itemKind: [named('bed')], paint: [named('red')], pattern: [named('dots')] },
   'house.js': {
     createHouse: [optional(options({ id: 'a', name: 'b' }))],
     addRoom: [house, named('kitchen'), optional(roomId)],
@@ -53,6 +54,10 @@ const TABLE = {
   },
   'layout.js': { doors: [house], walls: [house], groups: [house], WALL_T: CONSTANT, WALL_H: CONSTANT, DOOR_W: CONSTANT, DOOR_H: CONSTANT },
   'walk.js': { startWalk: [house, optional(roomId)], buildWorld: [house], step: [named(buildWorld(good)), named({ x: 2, z: 2 }), number, number], WALKER_R: CONSTANT },
+  'pets.js': {
+    createPets: [house, optional(number)],
+    stepPets: [named(createPets(good, 1)), { ok: 0.02, accepts: (value) => Number.isFinite(value) && value >= 0 }],
+  },
   'history.js': { createHistory: [house] },
   'save.js': { toJSON: [house], fromJSON: [named(toJSON(good))] },
   'store.js': { createStore: [named({ getItem: () => null, setItem: () => {} })] },
@@ -121,6 +126,7 @@ test('every option rejects bad values, and null or undefined means not given', a
   for (const key of ['id', 'name']) sweep(`createHouse ${key}`, (value) => createHouse({ [key]: value }), [text]);
   for (const key of ['x', 'z', 'w', 'd']) sweep(`resizeRoom ${key}`, (value) => resizeRoom(good, id, { [key]: value }), [optional(number)]);
   for (const key of ['wall', 'floor']) sweep(`paintRoom ${key}`, (value) => paintRoom(good, id, { [key]: value }), [optional(named('red'))]);
+  for (const key of ['wallPattern', 'floorPattern']) sweep(`paintRoom ${key}`, (value) => paintRoom(good, id, { [key]: value }), [optional(named('dots'))]);
   for (const key of ['x', 'z']) sweep(`step ${key}`, (value) => step(buildWorld(good), { x: 1, z: 1, [key]: value }, 0, 0), [number]);
   for (const key of ['kind', 'roomId']) sweep(`itemRect ${key}`, (value) => itemRect(good, { ...item, [key]: value }), [named(item[key])]);
   for (const key of ['x', 'z']) sweep(`itemRect ${key}`, (value) => itemRect(good, { ...item, [key]: value }), [number]);

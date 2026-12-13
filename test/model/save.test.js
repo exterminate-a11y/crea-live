@@ -1,11 +1,12 @@
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fromJSON, toJSON } from '../../src/model/save.js';
 import { createHistory } from '../../src/model/history.js';
 import { createStore } from '../../src/model/store.js';
 import { createHouse, paintRoom } from '../../src/model/house.js';
-import { PAINTS } from '../../src/model/catalog.js';
-import { plan, random, randomHouse } from './helpers.js';
+import { itemKind, PAINTS } from '../../src/model/catalog.js';
+import { assertLegal, plan, random, randomHouse } from './helpers.js';
 
 const code = (expected) => (err) => err.name === 'ModelError' && err.code === expected;
 const bad = (data) => assert.throws(() => fromJSON(JSON.stringify(data)), code('bad-save'), JSON.stringify(data));
@@ -66,8 +67,98 @@ test('saves that break the house rules are damaged', () => {
 
 test('unknown versions are told apart', () => {
   const good = plan([[0, 0, 4, 4]]);
-  assert.throws(() => fromJSON(JSON.stringify({ ...good, version: 2 })), code('newer-save'));
+  assert.throws(() => fromJSON(JSON.stringify({ ...good, version: 3 })), code('newer-save'));
   for (const version of [0, -1, 1.5, '1']) bad({ ...good, version });
+});
+
+// Written by the first released version. It stands for the saves people already have, so it stays as it is.
+const released = readFileSync(new URL('./fixtures/save-v1.json', import.meta.url), 'utf8');
+
+/** What the old save has to become, worked out from its raw data. */
+function upgraded(text) {
+  const raw = JSON.parse(text);
+  assert.equal(raw.version, 1);
+  return { ...raw, version: 2, rooms: raw.rooms.map((r) => ({ ...r, wallPattern: 'plain', floorPattern: 'plain' })) };
+}
+
+test('a save from the first version opens with everything in it unchanged', () => {
+  const house = fromJSON(released);
+  assert.deepEqual([house.rooms.length, house.items.length], [5, 26]);
+  assert.deepEqual(house, upgraded(released));
+  assertLegal(house);
+  assert.deepEqual(fromJSON(toJSON(house)), house);
+});
+
+test('the store opens a save from the first version, and only writes when asked to', () => {
+  const storage = memory({ [KEY]: released });
+  const writes = [];
+  const { setItem } = storage;
+  storage.setItem = (key, value) => {
+    writes.push(key);
+    setItem(key, value);
+  };
+  const store = createStore(storage);
+  const { house, problem } = store.load();
+  assert.equal(problem, null);
+  assert.deepEqual(house, upgraded(released));
+  assert.deepEqual(writes, []);
+  assert.equal(storage.data.get(KEY), released);
+
+  const painted = paintRoom(house, 'r1', { wallPattern: 'stars' });
+  assert.deepEqual(store.save(painted), { ok: true, problem: null });
+  assert.deepEqual(writes, [KEY], 'a healthy old save needs no backup');
+  assert.deepEqual(createStore(storage).load(), { house: painted, problem: null });
+
+  // Saving the same house without loading it first does not need a backup either.
+  const unread = memory({ [KEY]: released });
+  assert.equal(createStore(unread).save(painted).ok, true);
+  assert.deepEqual([...unread.data.keys()], [KEY]);
+});
+
+test('every house the first version could write opens unchanged', () => {
+  const old = ['bed', 'sofa', 'table', 'lamp', 'toilet', 'arcade'];
+  for (let seed = 1; seed <= 60; seed++) {
+    const house = randomHouse(random(seed), seed % 8, seed % 8 ? seed : 0, old);
+    const text = JSON.stringify({ ...house, version: 1, rooms: house.rooms.map(({ wallPattern, floorPattern, ...room }) => room) });
+    assert.deepEqual(fromJSON(text), house);
+  }
+});
+
+test('the first furniture keeps its size, which old saves rely on', () => {
+  const sizes = { bed: [1.5, 2.5], sofa: [2.5, 1.5], table: [1.5, 1.5], lamp: [0.5, 0.5], toilet: [1, 1.5], arcade: [1, 1.5] };
+  for (const [kind, size] of Object.entries(sizes)) assert.deepEqual([itemKind(kind).w, itemKind(kind).d], size, kind);
+});
+
+test('damage in an old save is noticed and backed up', () => {
+  const spoilt = [
+    (data) => delete data.rooms,
+    (data) => (data.rooms = [null]),
+    (data) => (data.rooms = 'x'),
+    (data) => (data.rooms[0] = []),
+    (data) => (data.rooms[0].wall = 'gold'),
+    (data) => (data.rooms[1].z = 4),
+    (data) => (data.items[0].x = 0),
+    (data) => (data.items = {}),
+  ];
+  for (const spoil of spoilt) {
+    const data = JSON.parse(released);
+    spoil(data);
+    bad(data);
+    const storage = memory({ [KEY]: JSON.stringify(data) });
+    const store = createStore(storage);
+    assert.deepEqual(store.load(), { house: null, problem: 'damaged' });
+    store.save(one);
+    assert.equal(storage.data.get(BACKUP), JSON.stringify(data));
+  }
+});
+
+test('flat items may share the floor in a save, but not with each other', () => {
+  const room = [[0, 0, 5, 5], [5, 0, 5, 5]];
+  const under = plan(room, [['rug', 1, 2.5, 2.5], ['table', 1, 2.5, 2.5], ['dance', 2, 1.5, 2.5], ['cat', 2, 2, 2]]);
+  assert.deepEqual(fromJSON(JSON.stringify(under)), under);
+  bad(plan(room, [['rug', 1, 2.5, 2.5], ['roundrug', 1, 2.5, 2.5]]));
+  bad(plan(room, [['dog', 1, 2.5, 2.5], ['table', 1, 2.5, 2.5]]));
+  bad(plan(room, [['rug', 1, 1, 2.5]])); // in the wall
 });
 
 test('history undoes and redoes 100 steps and forgets redo after a new step', () => {

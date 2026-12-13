@@ -4,14 +4,14 @@ import { buildWorld, startWalk, step, WALKER_R } from '../../src/model/walk.js';
 import { doors, groups, walls } from '../../src/model/layout.js';
 import { addItem, addRoom, createHouse } from '../../src/model/house.js';
 import { ITEMS } from '../../src/model/catalog.js';
-import { inDoorway, plan, random, randomHouse, rectOf } from './helpers.js';
+import { inDoorway, kindOf, plan, random, randomHouse, rectOf } from './helpers.js';
 
 const distance = (r, x, z) => Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
 const roomAt = (house, { x, z }) => house.rooms.find((r) => x >= r.x && x <= r.x + r.w && z >= r.z && z <= r.z + r.d);
 
 /** Checks a position against the drawn walls and the furniture, with the walker as a circle. */
 function checker(house) {
-  const obstacles = [...walls(house), ...house.items.filter((i) => !inDoorway(house, i)).map((i) => rectOf(house, i))];
+  const obstacles = [...walls(house), ...house.items.filter((i) => kindOf(i).solid && !inDoorway(house, i)).map((i) => rectOf(house, i))];
   return (pos) => {
     assert.ok(Number.isFinite(pos.x) && Number.isFinite(pos.z));
     assert.ok(roomAt(house, pos), `left the house at ${pos.x}, ${pos.z}`);
@@ -51,7 +51,7 @@ test('random walks with tiny, normal and huge steps stay inside and use doorways
     check(pos);
     const group = groups(house).find((ids) => ids.includes(roomAt(house, pos).id));
     let heading = 0;
-    for (let n = 0; n < 1500; n++) {
+    for (let n = 0; n < 2500; n++) {
       if (n % 25 === 0) heading = rng.pick([rng.between(0, 7), rng.int(0, 3) * (Math.PI / 2), towardsDoor(rng, house, pos)]);
       const size = rng.pick([1e-9, 1e-4, 0.05, 0.1, 0.1, 0.15, n % 10 ? 0.1 : rng.pick([3, 50, 1e4, 1e300])]);
       const next = step(world, pos, Math.cos(heading) * size, Math.sin(heading) * size);
@@ -113,6 +113,7 @@ test('rooms that touch without a doorway stay apart, also where corners meet', (
   const check = checker(corners);
   const four = plan([[0, 0, 4, 4], [4, 0, 4, 4], [0, 4, 4, 4], [4, 4, 4, 4]]);
   const fourWorld = buildWorld(four);
+  const checkFour = checker(four);
   for (let turn = 0; turn < 720; turn++) {
     const [dx, dz] = [Math.cos(turn / 100), Math.sin(turn / 100)];
     for (const size of [0.07, 1, 30, 1e9]) {
@@ -122,7 +123,7 @@ test('rooms that touch without a doorway stay apart, also where corners meet', (
       let pos = { x: 3.5, z: 3.5 };
       for (let n = 0; n < 5; n++) {
         pos = step(fourWorld, pos, dx * size, dz * size);
-        checker(four)(pos);
+        checkFour(pos);
       }
     }
   }

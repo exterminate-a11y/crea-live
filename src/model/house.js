@@ -1,10 +1,10 @@
 // Building and changing a house. Houses are frozen; an edit returns a new one,
 // or the same one when nothing changes.
 import { fail, guard, checkInteger, checkNumber, checkText, readOptions } from './errors.js';
-import { itemKind, paint, roomType } from './catalog.js';
+import { itemKind, paint, pattern, roomType } from './catalog.js';
 import {
-  asHouse, clearZone, doorBetween, doorsOf, findDoors, halfSize, insideRoom, localRect, localZones, overlaps, roomRect, seal,
-  DOOR_SHARE, LIMIT, MAX_SIZE, MIN_SIZE, VERSION, WALL_T,
+  asHouse, clearZone, doorBetween, doorsOf, findDoors, halfSize, insideRoom, localRect, localZones, overlaps, roomRect, sameLayer,
+  seal, worldRect, DOOR_SHARE, LIMIT, MAX_SIZE, MIN_SIZE, VERSION, WALL_T,
 } from './core.js';
 
 /** A room is pulled to a doorway spot up to this much further away than the nearest free spot. */
@@ -37,7 +37,8 @@ export function addRoom(house, type, near) {
   const spot = base.rooms.length === 0 ? { x: 0, z: 0 } : joinedSpot(base, w, d, beside);
   if (!spot) fail('no-space', 'There is no space left around the house');
   const id = takeId(base, 'r');
-  const rooms = [...base.rooms, { id, type, x: spot.x, z: spot.z, w, d, wall, floor }];
+  const room = { id, type, x: spot.x, z: spot.z, w, d, wall, floor, wallPattern: 'plain', floorPattern: 'plain' };
+  const rooms = [...base.rooms, room];
   const next = { ...base, nextId: base.nextId + 1, rooms, items: settle(rooms, base.items) };
   return { house: seal(next), id };
 }
@@ -47,7 +48,7 @@ function joinedSpot(house, w, d, beside) {
   const { rooms } = house;
   const rects = rooms.map(roomRect);
   const byId = new Map(rooms.map((room) => [room.id, room]));
-  const itemRects = house.items.map((item) => worldRect(byId.get(item.roomId), item));
+  const itemRects = house.items.filter((item) => !itemKind(item.kind).flat).map((item) => worldRect(byId.get(item.roomId), item));
   const centre = beside ? [roomRect(beside)] : rects;
   const middleX = (Math.min(...centre.map((r) => r.x0)) + Math.max(...centre.map((r) => r.x1))) / 2;
   const middleZ = (Math.min(...centre.map((r) => r.z0)) + Math.max(...centre.map((r) => r.z1))) / 2;
@@ -206,16 +207,16 @@ export function removeRoom(house, id) {
   });
 }
 
-/** Paints the walls, the floor or both. */
+/** Changes the paint or pattern of the walls, the floor or both. */
 export function paintRoom(house, id, colors) {
   const base = asHouse(house);
   const room = findRoom(base, id);
   if (colors == null) fail('bad-argument', 'The paint is missing');
-  const { wall = room.wall, floor = room.floor } = readOptions(colors, ['wall', 'floor'], 'The paint');
-  paint(wall);
-  paint(floor);
-  if (wall === room.wall && floor === room.floor) return base;
-  const rooms = base.rooms.map((other) => (other === room ? { ...room, wall, floor } : other));
+  const lookups = { wall: paint, floor: paint, wallPattern: pattern, floorPattern: pattern };
+  const wanted = Object.entries(readOptions(colors, Object.keys(lookups), 'The paint'));
+  for (const [key, value] of wanted) lookups[key](value);
+  if (wanted.every(([key, value]) => room[key] === value)) return base;
+  const rooms = base.rooms.map((other) => (other === room ? { ...room, ...Object.fromEntries(wanted) } : other));
   return seal({ ...base, rooms });
 }
 
@@ -230,18 +231,19 @@ function withRoom(base, room, items) {
 
 /**
  * Adds an item at the free spot nearest to x, z, measured from the room's top-left corner. Without x or z
- * it goes as close to that corner as it can, which keeps the rest of the floor usable for more items.
- * It is turned when it only fits that way. `id` is null when the room is full.
+ * it goes as close to that corner as it can, which keeps the rest of the floor usable for more items;
+ * a flat item takes no floor from the others and goes to the middle instead.
+ * It is turned when it only fits that way. `id` is null when the room is full or too small.
  */
 export function addItem(house, kind, roomId, x, z) {
   const base = asHouse(house);
-  itemKind(kind);
+  const { flat } = itemKind(kind);
   const room = findRoom(base, roomId);
   const target = {
-    x: x == null ? 0 : checkNumber(x, 'x'),
-    z: z == null ? 0 : checkNumber(z, 'z'),
+    x: x == null ? (flat ? room.w / 2 : 0) : checkNumber(x, 'x'),
+    z: z == null ? (flat ? room.d / 2 : 0) : checkNumber(z, 'z'),
   };
-  const blocked = blockedIn(base, room);
+  const blocked = blockedIn(base, room, kind);
   for (const rot of [0, 1]) {
     const spot = nearestSpot(room, kind, rot, target, blocked);
     if (!spot) continue;
@@ -272,7 +274,7 @@ export function snapItem(house, id, worldX, worldZ) {
   for (const { room, gap } of order) {
     if (best && gap >= best.away) break;
     const target = { x: tx - room.x, z: tz - room.z };
-    const spot = nearestSpot(room, item.kind, item.rot, target, blockedIn(base, room, id), best?.away);
+    const spot = nearestSpot(room, item.kind, item.rot, target, blockedIn(base, room, item.kind, id), best?.away);
     if (spot) best = { roomId: room.id, ...spot };
   }
   return best ? { roomId: best.roomId, x: best.x, z: best.z } : { roomId: item.roomId, x: item.x, z: item.z };
@@ -290,7 +292,7 @@ export function rotateItem(house, id) {
   const item = findItem(base, id);
   const room = findRoom(base, item.roomId);
   const rot = (item.rot + 1) % 4;
-  const spot = nearestSpot(room, item.kind, rot, item, blockedIn(base, room, id));
+  const spot = nearestSpot(room, item.kind, rot, item, blockedIn(base, room, item.kind, id));
   return spot ? withItem(base, { ...item, x: spot.x, z: spot.z, rot }) : base;
 }
 
@@ -323,15 +325,12 @@ function withItem(base, next) {
   return seal({ ...base, items: base.items.map((item) => (item === old ? next : item)) });
 }
 
-function worldRect(room, item) {
-  const rect = localRect(item);
-  return { x0: rect.x0 + room.x, z0: rect.z0 + room.z, x1: rect.x1 + room.x, z1: rect.z1 + room.z };
-}
-
-/** Everything a new item in this room has to keep clear of, leaving out the item `exceptId`. */
-function blockedIn(house, room, exceptId) {
-  const rects = house.items.filter((item) => item.roomId === room.id && item.id !== exceptId).map(localRect);
-  return [...rects, ...localZones(room, doorsOf(house))];
+/** Everything an item of this kind has to keep clear of in a room, leaving out the item `exceptId`. */
+function blockedIn(house, room, kind, exceptId) {
+  const rects = house.items
+    .filter((item) => item.roomId === room.id && item.id !== exceptId && sameLayer(item.kind, kind))
+    .map(localRect);
+  return itemKind(kind).flat ? rects : [...rects, ...localZones(room, doorsOf(house))];
 }
 
 /** The half-cell spot nearest to `target` where the item is inside the room and clear of `blocked`, or null. */
@@ -367,15 +366,17 @@ function settle(rooms, items) {
   const doors = findDoors(rooms);
   const moved = new Map();
   for (const room of rooms) {
-    const mine = items.filter((item) => item.roomId === room.id);
-    const zones = localZones(room, doors);
     const inside = (item) => insideRoom(localRect(item), room);
-    const fine = mine.filter((item) => inside(item) && !zones.some((zone) => overlaps(localRect(item), zone)));
-    if (fine.length === mine.length) continue;
-    const others = mine.filter((item) => !fine.includes(item));
-    const spots = pack(room, zones, fine, others) ?? pack(room, zones, [], mine) ?? (mine.every(inside) ? [] : null);
-    if (!spots) return null;
-    for (const item of spots) moved.set(item.id, item);
+    for (const flat of [true, false]) {
+      const mine = items.filter((item) => item.roomId === room.id && itemKind(item.kind).flat === flat);
+      const zones = flat ? [] : localZones(room, doors);
+      const fine = mine.filter((item) => inside(item) && !zones.some((zone) => overlaps(localRect(item), zone)));
+      if (fine.length === mine.length) continue;
+      const others = mine.filter((item) => !fine.includes(item));
+      const spots = pack(room, zones, fine, others) ?? pack(room, zones, [], mine) ?? (mine.every(inside) ? [] : null);
+      if (!spots) return null;
+      for (const item of spots) moved.set(item.id, item);
+    }
   }
   return items.map((item) => moved.get(item.id) ?? item);
 }

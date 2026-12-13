@@ -2,24 +2,112 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as h from '../../src/model/house.js';
 import { doors, groups } from '../../src/model/layout.js';
-import { ITEMS, PAINTS, ROOM_TYPES, paint } from '../../src/model/catalog.js';
+import { GROUPS, ITEMS, PAINTS, PATTERNS, ROOM_TYPES, paint } from '../../src/model/catalog.js';
 import { fromJSON, toJSON } from '../../src/model/save.js';
-import { assertLegal, hit, inDoorway, doorZones, plan, random, randomEdit, randomHouse, rectOf } from './helpers.js';
+import { assertLegal, hit, inDoorway, doorZones, kindOf, plan, random, randomEdit, randomHouse, rectOf, sameLayer } from './helpers.js';
 
 const room = (house, id) => house.rooms.find((r) => r.id === id);
 const item = (house, id) => house.items.find((i) => i.id === id);
 
-test('the catalogue has the milestone contents and every default paint exists', () => {
+test('the catalogue is complete and consistent', () => {
   assert.deepEqual(ROOM_TYPES.map((t) => t.id), ['bedroom', 'kitchen', 'living', 'bathroom', 'gameroom']);
-  assert.deepEqual(ITEMS.map((i) => i.kind), ['bed', 'sofa', 'table', 'lamp', 'toilet', 'arcade']);
+  assert.equal(ITEMS.length, 40);
+  for (const [list, key] of [[ITEMS, 'kind'], [PAINTS, 'id'], [PATTERNS, 'id'], [GROUPS, 'id']]) {
+    assert.equal(new Set(list.map((entry) => entry[key])).size, list.length);
+  }
+  assert.deepEqual(new Set(ITEMS.map((i) => i.group)), new Set(GROUPS.map((g) => g.id)));
+  for (const i of ITEMS) assert.equal(i.solid, !i.flat && !i.pet, i.kind);
+  assert.equal(PATTERNS[0].id, 'plain');
   for (const t of ROOM_TYPES) assert.ok(paint(t.wall) && paint(t.floor));
   for (const p of PAINTS) assert.match(p.color, /^#[0-9a-f]{6}$/);
   for (const i of ITEMS) assert.ok(Number.isInteger(i.w * 2) && Number.isInteger(i.d * 2));
   assert.equal(new Set(ROOM_TYPES.map((t) => t.wall)).size, ROOM_TYPES.length);
 });
 
-test('every item kind fits in the smallest room', () => {
-  for (const { kind } of ITEMS) assert.ok(h.addItem(plan([[0, 0, 3, 3]]), kind, 'r1').id, kind);
+test('every item kind except the pool fits in the smallest room, and the pool reports that it does not', () => {
+  const smallest = plan([[0, 0, 3, 3]]);
+  for (const { kind } of ITEMS) {
+    const added = h.addItem(smallest, kind, 'r1');
+    if (kind === 'pool') assert.deepEqual(added, { house: smallest, id: null });
+    else assert.ok(added.id, kind);
+  }
+  assert.equal(h.addItem(plan([[0, 0, 12, 3]]), 'pool', 'r1').id, 'i1000');
+  assert.equal(h.addItem(plan([[0, 0, 3, 4]]), 'pool', 'r1').house.items[0].rot, 1);
+});
+
+test('every item kind fits in a new room of every type, also beside two doorways', () => {
+  for (const { id: type, w, d } of ROOM_TYPES) {
+    for (const neighbours of [[], [[w, 0, 6, 6], [0, d, 6, 6]], [[w, 0, 6, 6], [-6, 0, 6, 6]], [[0, -6, 6, 6], [0, d, 6, 6]]]) {
+      const house = plan([[0, 0, w, d], ...neighbours]);
+      for (const { kind } of ITEMS) assert.ok(h.addItem(house, kind, 'r1').id, `${kind} in ${type}`);
+    }
+  }
+});
+
+test('a new room of any type takes the basic furniture with two neighbours anywhere around it', () => {
+  const set = ['bed', 'table', 'toilet', 'arcade', 'lamp', 'sofa', 'lamp'];
+  for (const { id: type, w, d } of ROOM_TYPES) {
+    const spots = [];
+    for (const size of [5, 6]) {
+      for (let z = 2 - size; z <= d - 2; z++) spots.push([w, z, size, size], [-size, z, size, size]);
+      for (let x = 2 - size; x <= w - 2; x++) spots.push([x, d, size, size], [x, -size, size, size]);
+    }
+    let tried = 0;
+    for (const [i, a] of spots.entries()) {
+      for (const b of spots.slice(0, i)) {
+        if (hit({ x0: a[0], z0: a[1], x1: a[0] + a[2], z1: a[1] + a[3] }, { x0: b[0], z0: b[1], x1: b[0] + b[2], z1: b[1] + b[3] })) continue;
+        let house = plan([[0, 0, w, d], a, b]);
+        for (const kind of set) {
+          const added = h.addItem(house, kind, 'r1');
+          assert.ok(added.id, `${kind} in ${type} between ${a} and ${b}`);
+          house = added.house;
+        }
+        tried++;
+      }
+    }
+    assert.ok(tried > 1000, `${tried} places`);
+  }
+});
+
+test('flat items share the floor with everything else, also in doorways', () => {
+  let house = plan([[0, 0, 5, 5], [5, 0, 5, 5]]);
+  const put = (kind, x, z) => {
+    const added = h.addItem(house, kind, 'r1', x, z);
+    house = added.house;
+    return added.id && item(house, added.id);
+  };
+  assert.deepEqual([put('table', 2.5, 2.5).x, put('rug', 2.5, 2.5).x, put('cat', 1, 2.5).x], [2.5, 2.5, 1]);
+  const second = put('rug', 2.5, 2.5);
+  assert.notEqual(second.z, 2.5);
+  assertLegal(house);
+  // Into the doorway at x = 5, z = 2.5, where a table cannot go.
+  const bare = plan([[0, 0, 5, 5], [5, 0, 5, 5]], [['roundrug', 1, 1, 1], ['table', 1, 1, 1]]);
+  assert.deepEqual(h.snapItem(bare, 'i101', 4, 2.5), { roomId: 'r1', x: 4, z: 2.5 });
+  assert.notDeepEqual(h.snapItem(bare, 'i102', 4, 2.5), { roomId: 'r1', x: 4, z: 2.5 });
+  const turned = h.rotateItem(plan([[0, 0, 5, 5]], [['rug', 1, 2.5, 2.5], ['table', 1, 2.5, 2.5], ['bed', 1, 4, 2.5]]), 'i101');
+  assert.deepEqual([turned.items[0].x, turned.items[0].z, turned.items[0].rot], [2.5, 2.5, 1]);
+});
+
+test('a new doorway leaves flat items where they are, and a smaller room moves them in', () => {
+  const house = plan([[0, 0, 5, 5], [20, 0, 5, 5]], [['roundrug', 1, 4, 2.5], ['table', 1, 1, 1]]);
+  const joined = h.moveRoom(house, 'r2', 5, 0);
+  assert.equal(doors(joined).length, 1);
+  assert.deepEqual(joined.items, house.items);
+  const small = h.resizeRoom(house, 'r1', { w: 4, d: 4 });
+  assert.equal(small.rooms[0].w, 4);
+  assert.deepEqual([small.items[0].x, small.items[0].z], [3, 2.5]);
+  // Two dance floors need a wide room, whatever else is there.
+  const wide = plan([[0, 0, 6, 3]], [['dance', 1, 1.5, 1.5], ['dance', 1, 4.5, 1.5]]);
+  assert.equal(h.resizeRoom(wide, 'r1', { w: 4 }).rooms[0].w, 6);
+});
+
+test('paintRoom changes paint and patterns one by one', () => {
+  const house = plan([[0, 0, 4, 4], [4, 0, 4, 4]]);
+  const starry = h.paintRoom(house, 'r1', { wallPattern: 'stars' });
+  assert.deepEqual(starry.rooms, [{ ...house.rooms[0], wallPattern: 'stars' }, house.rooms[1]]);
+  const all = { wall: 'red', floor: 'sky', wallPattern: 'dots', floorPattern: 'hearts' };
+  assert.deepEqual(h.paintRoom(starry, 'r2', all).rooms[1], { ...house.rooms[1], ...all });
+  assert.equal(h.paintRoom(starry, 'r1', { wallPattern: 'stars', floorPattern: null }), starry);
 });
 
 test('the first room goes to the origin and later rooms join the house with a doorway', () => {
@@ -91,7 +179,8 @@ test('snapItem gives the nearest legal spot in any room', () => {
     const house = randomHouse(rng, rng.int(1, 5), 12);
     const moving = rng.pick(house.items);
     const [x, z] = [rng.between(-12, 12), rng.between(-12, 12)];
-    const blocked = [...doorZones(house), ...house.items.filter((i) => i !== moving).map((i) => rectOf(house, i))];
+    const blocked = house.items.filter((i) => i !== moving && sameLayer(i, moving)).map((i) => rectOf(house, i));
+    if (!kindOf(moving).flat) blocked.push(...doorZones(house));
     let nearest = Infinity;
     for (const r of house.rooms) {
       for (let ix = 0; ix <= r.w; ix += 0.5) {
@@ -138,12 +227,12 @@ test('placed items keep out of doorways, and addItem reports a full room', () =>
           assert.equal(added.house, house);
           break;
         }
-        assert.ok(!inDoorway(added.house, item(added.house, added.id)));
+        assert.ok(kindOf({ kind }).flat || !inDoorway(added.house, item(added.house, added.id)));
         house = added.house;
       }
     }
     assertLegal(house);
-    for (const i of house.items) assert.ok(!inDoorway(house, i));
+    for (const i of house.items) assert.ok(kindOf(i).flat || !inDoorway(house, i));
   }
 });
 
@@ -288,7 +377,7 @@ test('houses cannot be changed in place', () => {
     assert.ok(Object.isFrozen(value));
     for (const key of Reflect.ownKeys(value)) walk(value[key]);
   };
-  for (const value of [house, doors(house), ROOM_TYPES, ITEMS, PAINTS]) walk(value);
+  for (const value of [house, doors(house), ROOM_TYPES, ITEMS, PAINTS, PATTERNS, GROUPS]) walk(value);
 });
 
 test('dragging in a mansion fits easily in a frame', () => {

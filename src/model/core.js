@@ -1,8 +1,8 @@
 // Geometry and house checking shared by the model files. Internal: use house.js and layout.js.
 import { fail, guard, checkInteger, checkNumber, checkText } from './errors.js';
-import { roomType, itemKind, paint } from './catalog.js';
+import { roomType, itemKind, paint, pattern } from './catalog.js';
 
-export const VERSION = 1;
+export const VERSION = 2;
 export const MIN_SIZE = 3;
 export const MAX_SIZE = 12;
 /** Rooms stay within this many cells of the origin. */
@@ -30,6 +30,15 @@ export function localRect(item) {
   const { hw, hd } = halfSize(item.kind, item.rot);
   return { x0: item.x - hw, z0: item.z - hd, x1: item.x + hw, z1: item.z + hd };
 }
+
+/** Footprint of an item in world cells. */
+export function worldRect(room, item) {
+  const rect = localRect(item);
+  return { x0: rect.x0 + room.x, z0: rect.z0 + room.z, x1: rect.x1 + room.x, z1: rect.z1 + room.z };
+}
+
+/** Flat things only get in the way of each other, and so do all the rest: the floor has two layers. */
+export const sameLayer = (kind, other) => itemKind(kind).flat === itemKind(other).flat;
 
 /** Rooms only touch along one side, so a pair has at most one doorway. */
 export function doorBetween(a, b) {
@@ -77,6 +86,19 @@ export function localZones(room, doors) {
       const zone = clearZone(door);
       return { x0: zone.x0 - room.x, z0: zone.z0 - room.z, x1: zone.x1 - room.x, z1: zone.z1 - room.z };
     });
+}
+
+/**
+ * World footprints of the items that stop whoever walks around. Furniture that had to stay
+ * in front of a doorway is left out, so that the doorway can be used.
+ */
+export function solidRects(house) {
+  const zones = doorsOf(house).map(clearZone);
+  const rooms = new Map(house.rooms.map((room) => [room.id, room]));
+  return house.items
+    .filter((item) => itemKind(item.kind).solid)
+    .map((item) => worldRect(rooms.get(item.roomId), item))
+    .filter((rect) => !zones.some((zone) => overlaps(rect, zone)));
 }
 
 export const insideRoom = (rect, room) =>
@@ -135,8 +157,10 @@ export function readHouse(data, code) {
       const rect = localRect(item);
       if (!insideRoom(rect, room)) fail(code, `Item ${item.id} is not inside its room`);
       const others = placed.get(room.id);
-      if (others.some((other) => overlaps(rect, other))) fail(code, `Item ${item.id} overlaps another item`);
-      others.push(rect);
+      if (others.some((other) => sameLayer(item.kind, other.kind) && overlaps(rect, other.rect))) {
+        fail(code, `Item ${item.id} overlaps another item`);
+      }
+      others.push({ kind: item.kind, rect });
       return item;
     });
     return seal({ version, id, name, nextId, rooms: cleanRooms, items: cleanItems });
@@ -165,16 +189,18 @@ function known(lookup, key, code) {
 }
 
 function readRoom(entry, nextId, code) {
-  const { id, type, x, z, w, d, wall, floor } = object(entry, 'A room', code);
+  const { id, type, x, z, w, d, wall, floor, wallPattern, floorPattern } = object(entry, 'A room', code);
   readId(id, 'r', nextId, code);
   known(roomType, type, code);
   known(paint, wall, code);
   known(paint, floor, code);
+  known(pattern, wallPattern, code);
+  known(pattern, floorPattern, code);
   checkInteger(w, 'Room width', MIN_SIZE, MAX_SIZE, code);
   checkInteger(d, 'Room depth', MIN_SIZE, MAX_SIZE, code);
   checkInteger(x, 'Room x', -LIMIT, LIMIT - w, code);
   checkInteger(z, 'Room z', -LIMIT, LIMIT - d, code);
-  return { id, type, x: x + 0, z: z + 0, w, d, wall, floor };
+  return { id, type, x: x + 0, z: z + 0, w, d, wall, floor, wallPattern, floorPattern };
 }
 
 function readItem(entry, nextId, code) {

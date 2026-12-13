@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import * as edit from '../../src/model/house.js';
 import { doors } from '../../src/model/layout.js';
-import { ITEMS, PAINTS, ROOM_TYPES } from '../../src/model/catalog.js';
+import { ITEMS, PAINTS, PATTERNS, ROOM_TYPES } from '../../src/model/catalog.js';
 
 export function random(seed) {
   let state = seed >>> 0;
@@ -23,9 +23,13 @@ export function random(seed) {
 
 export const hit = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.z0 < b.z1 && b.z0 < a.z1;
 
+export const kindOf = (item) => ITEMS.find((i) => i.kind === item.kind);
+/** Flat items share the floor with the others, so only two of a sort get in each other's way. */
+export const sameLayer = (a, b) => kindOf(a).flat === kindOf(b).flat;
+
 export function rectOf(house, item) {
   const room = house.rooms.find((r) => r.id === item.roomId);
-  const { w, d } = ITEMS.find((i) => i.kind === item.kind);
+  const { w, d } = kindOf(item);
   const [sx, sz] = item.rot % 2 ? [d, w] : [w, d];
   const x = room.x + item.x;
   const z = room.z + item.z;
@@ -57,11 +61,11 @@ export function assertLegal(house) {
     const r = rects[i];
     assert.ok(Number.isInteger(item.x * 2) && Number.isInteger(item.z * 2));
     assert.ok(r.x0 >= room.x + 0.2 && r.x1 <= room.x + room.w - 0.2 && r.z0 >= room.z + 0.2 && r.z1 <= room.z + room.d - 0.2, `${item.id} is inside`);
-    for (let j = i + 1; j < rects.length; j++) assert.ok(!hit(r, rects[j]), `${item.id} and ${house.items[j].id} overlap`);
+    for (let j = i + 1; j < rects.length; j++) assert.ok(!sameLayer(item, house.items[j]) || !hit(r, rects[j]), `${item.id} and ${house.items[j].id} overlap`);
   }
 }
 
-export function randomHouse(rng, roomCount, itemCount) {
+export function randomHouse(rng, roomCount, itemCount, kinds = ITEMS.map((i) => i.kind)) {
   let house = edit.createHouse({ id: 'test', name: 'Test' });
   for (let i = 0; i < roomCount; i++) {
     const near = house.rooms.length && rng.next() < 0.5 ? rng.pick(house.rooms).id : undefined;
@@ -69,7 +73,7 @@ export function randomHouse(rng, roomCount, itemCount) {
   }
   for (let i = 0; i < itemCount; i++) {
     const room = rng.pick(house.rooms);
-    const added = edit.addItem(house, rng.pick(ITEMS).kind, room.id, rng.between(0, room.w), rng.between(0, room.d));
+    const added = edit.addItem(house, rng.pick(kinds), room.id, rng.between(0, room.w), rng.between(0, room.d));
     house = added.house;
     if (added.id && rng.next() < 0.4) house = edit.rotateItem(house, added.id);
   }
@@ -98,7 +102,13 @@ export function randomEdit(rng, house) {
         d: room.d + rng.int(-4, 4),
       }),
     removeRoom: () => edit.removeRoom(house, room.id),
-    paintRoom: () => edit.paintRoom(house, room.id, { wall: rng.pick(PAINTS).id, floor: rng.pick(PAINTS).id }),
+    paintRoom: () =>
+      edit.paintRoom(house, room.id, {
+        wall: rng.pick(PAINTS).id,
+        floor: rng.pick(PAINTS).id,
+        wallPattern: rng.pick(PATTERNS).id,
+        floorPattern: rng.pick(PATTERNS).id,
+      }),
     addItem: () => edit.addItem(house, rng.pick(ITEMS).kind, room.id, rng.between(0, room.w), rng.between(0, room.d)).house,
     moveItem: () => edit.moveItem(house, item.id, far(), far()),
     rotateItem: () => edit.rotateItem(house, item.id),
@@ -110,11 +120,13 @@ export function randomEdit(rng, house) {
 /** Builds a checked house from plain rooms and items. */
 export function plan(rooms, items = []) {
   return {
-    version: 1,
+    version: 2,
     id: 'plan',
     name: 'Plan',
     nextId: 1000,
-    rooms: rooms.map(([x, z, w, d], i) => ({ id: `r${i + 1}`, type: 'bedroom', x, z, w, d, wall: 'snow', floor: 'wood' })),
+    rooms: rooms.map(([x, z, w, d], i) => ({
+      id: `r${i + 1}`, type: 'bedroom', x, z, w, d, wall: 'snow', floor: 'wood', wallPattern: 'plain', floorPattern: 'plain',
+    })),
     items: items.map(([kind, room, x, z, rot = 0], i) => ({ id: `i${i + 101}`, kind, roomId: `r${room}`, x, z, rot })),
   };
 }

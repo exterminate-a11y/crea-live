@@ -1,8 +1,7 @@
 // Walking through the house. The walker is treated as a square with half-size WALKER_R, so the places its
 // centre can be are plain rectangles: each room shrunk by its walls, joined by a strip through each doorway.
 import { fail, guard, checkNumber } from './errors.js';
-import { asHouse, clearZone, doorsOf, localRect, overlaps, WALL_T } from './core.js';
-import { itemKind } from './catalog.js';
+import { asHouse, clearZone, doorsOf, overlaps, solidRects, WALL_T } from './core.js';
 import { groups } from './layout.js';
 
 export const WALKER_R = 0.28;
@@ -42,16 +41,7 @@ function colliders(house) {
     open.push({ x0: door.x - rx, z0: door.z - rz, x1: door.x + rx, z1: door.z + rz });
   }
   const strips = open.slice(house.rooms.length).map((rect, i) => ({ rect, alongX: doors[i].axis === 'x' }));
-  const zones = doors.map(clearZone);
-  const rooms = new Map(house.rooms.map((room) => [room.id, room]));
-  const solid = [];
-  for (const item of house.items) {
-    const room = rooms.get(item.roomId);
-    const rect = localRect(item);
-    const placed = { x0: rect.x0 + room.x, z0: rect.z0 + room.z, x1: rect.x1 + room.x, z1: rect.z1 + room.z };
-    if (itemKind(item.kind).solid && !zones.some((zone) => overlaps(placed, zone))) solid.push(grow(placed, WALKER_R));
-  }
-  return { open, solid, strips };
+  return { open, solid: solidRects(house).map((rect) => grow(rect, WALKER_R)), strips };
 }
 
 const grow = (r, by) => ({ x0: r.x0 - by, z0: r.z0 - by, x1: r.x1 + by, z1: r.z1 + by });
