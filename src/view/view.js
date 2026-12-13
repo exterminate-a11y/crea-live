@@ -11,6 +11,11 @@ import { ViewError } from './errors.js';
 import { createHouseScene } from './scene.js';
 
 const MAX_PIXEL_RATIO = 2;
+// When movement is slow the picture gets coarser, one step at a time, down to one pixel per CSS pixel.
+const COARSER = [1.5, 1];
+const SLOW_MS = 40; // under 25 frames a second; phones saving battery run at 30 and are left alone
+const PAUSE_MS = 1000; // longer than this, the page was in the background
+const SAMPLE = 24; // frames looked at before deciding
 
 // Throws a ViewError with code 'NO_WEBGL' when 3D cannot start.
 // `makeRenderer` is for tests, which have no WebGL.
@@ -29,6 +34,9 @@ export function createView(canvas, makeRenderer = (options) => new WebGLRenderer
   let lost = false;
   let ratio = 0;
   let sized = false;
+  let cap = MAX_PIXEL_RATIO;
+  let timing = false;
+  let times = [];
 
   function changed() {
     dirty = true;
@@ -44,12 +52,34 @@ export function createView(canvas, makeRenderer = (options) => new WebGLRenderer
     if (!dirty || lost || !sized) return;
     dirty = false;
     renderer.render(house.scene, house.prepare());
+    watchSpeed();
+  }
+
+  // Times the step from a picture to the next animation frame, which comes late when drawing is slow.
+  // The time between pictures would not do: a finger that moves slowly asks for few of them.
+  // The middle value of a sample counts, so single hiccups do not matter.
+  function watchSpeed() {
+    if (timing || typeof requestAnimationFrame !== 'function' || !COARSER.some((step) => step < ratio)) return;
+    timing = true;
+    const start = performance.now();
+    requestAnimationFrame(() => {
+      timing = false;
+      const took = performance.now() - start;
+      if (took > PAUSE_MS) return;
+      times.push(took);
+      if (times.length < SAMPLE) return;
+      const middle = times.sort((a, b) => a - b)[SAMPLE / 2];
+      times = [];
+      if (middle <= SLOW_MS) return;
+      cap = COARSER.find((step) => step < ratio);
+      resize();
+    });
   }
 
   // Resizing clears the canvas, so the new picture is drawn at once instead of a frame later.
   function resize() {
     const width = canvas.clientWidth, height = canvas.clientHeight;
-    const nextRatio = Math.min(globalThis.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+    const nextRatio = Math.min(globalThis.devicePixelRatio || 1, cap);
     if (!(width > 0 && height > 0)) return;
     if (!house.setSize(width, height) && nextRatio === ratio) return;
     ratio = nextRatio;

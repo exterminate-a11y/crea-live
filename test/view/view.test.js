@@ -118,3 +118,32 @@ test('the real renderer reports missing WebGL the same way', (t) => {
   const canvas = Object.assign(new EventTarget(), { getContext: () => null, getBoundingClientRect() {}, setAttribute() {} });
   assert.throws(() => createView(canvas), { code: 'NO_WEBGL' });
 });
+
+test('slow drawing makes the picture coarser step by step; a slow finger, hiccups and pauses do not', (t) => {
+  const { view, log, frame } = open(t);
+  let clock = 0;
+  t.mock.method(performance, 'now', () => clock);
+  frame();
+  view.setHouse(house);
+  frame();
+  // `cost` is how late the frame after a picture comes, `rest` the time until the finger moves again.
+  const move = (times, cost, rest = 0) => {
+    for (let i = 0; i < times; i++) {
+      view.panBy(1, 0);
+      frame();
+      clock += typeof cost === 'function' ? cost(i) : cost;
+      frame();
+      clock += rest;
+    }
+  };
+  move(100, 16, 120);
+  move(100, (i) => (i % 5 ? 16 : 200));
+  move(100, 33);
+  move(60, 5000);
+  assert.deepEqual(log.ratios, [2]);
+  move(36, 90); // the first of these share a sample with the quick frames before
+  assert.deepEqual(log.ratios, [2, 1.5]);
+  move(100, 90);
+  assert.deepEqual(log.ratios, [2, 1.5, 1]);
+  assert.deepEqual(log.sizes.at(-1), [375, 600, false]);
+});
