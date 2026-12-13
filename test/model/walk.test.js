@@ -161,7 +161,7 @@ test('startWalk looks at the far end of the room', () => {
 });
 
 test('a full room without a doorway sends the walker to another room, or on top of the furniture', () => {
-  let house = addRoom(createHouse(), 'bedroom').house;
+  let house = plan([[0, 0, 4, 4]]);
   for (let added; (added = addItem(house, 'lamp', 'r1')).id; ) house = added.house;
   const start = startWalk(house);
   assert.deepEqual([start.x, start.z], [2, 2]);

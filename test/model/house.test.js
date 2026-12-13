@@ -219,7 +219,7 @@ test('resizing keeps furniture in place, stops at neighbours, and refuses when f
   const past = h.resizeRoom(plan([[0, 0, 5, 5]]), 'r1', { x: 9, w: -4 });
   assert.deepEqual([past.rooms[0].x, past.rooms[0].w], [2, 3]);
 
-  let full = h.addRoom(h.createHouse(), 'bedroom').house;
+  let full = plan([[0, 0, 4, 4]]);
   for (let added; (added = h.addItem(full, 'table', 'r1')).id; ) full = added.house;
   assert.equal(full.items.length, 4);
   assert.equal(h.resizeRoom(full, 'r1', { w: 3 }), full);

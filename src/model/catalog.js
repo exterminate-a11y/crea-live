@@ -18,11 +18,11 @@ export const PAINTS = freezeAll([
 ]);
 
 export const ROOM_TYPES = freezeAll([
-  { id: 'bedroom', label: 'Bedroom', icon: '🛏️', w: 4, d: 4, wall: 'pink', floor: 'wood' },
-  { id: 'kitchen', label: 'Kitchen', icon: '🍳', w: 5, d: 4, wall: 'sunny', floor: 'snow' },
-  { id: 'living', label: 'Living room', icon: '🛋️', w: 6, d: 5, wall: 'mint', floor: 'wood' },
-  { id: 'bathroom', label: 'Bathroom', icon: '🛁', w: 4, d: 4, wall: 'sky', floor: 'snow' },
-  { id: 'gameroom', label: 'Game room', icon: '🎮', w: 5, d: 5, wall: 'purple', floor: 'night' },
+  { id: 'bedroom', label: 'Bedroom', icon: '🌙', w: 5, d: 5, wall: 'pink', floor: 'wood' },
+  { id: 'kitchen', label: 'Kitchen', icon: '🍳', w: 6, d: 5, wall: 'sunny', floor: 'snow' },
+  { id: 'living', label: 'Living room', icon: '📺', w: 7, d: 6, wall: 'mint', floor: 'wood' },
+  { id: 'bathroom', label: 'Bathroom', icon: '🛁', w: 5, d: 4, wall: 'sky', floor: 'snow' },
+  { id: 'gameroom', label: 'Game room', icon: '🎮', w: 6, d: 6, wall: 'purple', floor: 'night' },
 ]);
 
 // Centres sit on half cells and a wall is 0.2 thick, so a footprint side of 0.5, 1.5 or 2.5
