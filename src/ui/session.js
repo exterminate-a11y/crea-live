@@ -118,6 +118,8 @@ export function createSession({
   }
 
   function commit(next) {
+    // The walls a walker bumps into are worked out on entry, so the house has to stay as it is.
+    if (mode !== 'build') return;
     const cutOff = groups(next).length > Math.max(1, groups(house()).length);
     history.push(next);
     unsaved = true;
@@ -180,6 +182,7 @@ export function createSession({
 
   function dragStart({ target, x, y }) {
     dragCancel();
+    if (mode !== 'build') return;
     const at = view.pick(x, y);
     if (target.handle) {
       const room = byId(house().rooms, sel?.roomId);
@@ -304,6 +307,7 @@ export function createSession({
 
   function addRoom(type) {
     dragCancel();
+    if (mode !== 'build') return;
     const near = targetRoom()?.id;
     const r = attempt(() => model.addRoom(house(), type, near));
     if (!r) return;
@@ -322,6 +326,7 @@ export function createSession({
 
   function addItem(kind) {
     dragCancel();
+    if (mode !== 'build') return;
     const room = targetRoom();
     if (!room) {
       say(WORDS.roomFirst);
@@ -341,7 +346,7 @@ export function createSession({
 
   function removeSelected() {
     dragCancel();
-    if (!sel) return;
+    if (mode !== 'build' || !sel) return;
     const s = sel;
     const next = attempt(() => (s.itemId ? model.removeItem(house(), s.itemId) : model.removeRoom(house(), s.roomId)));
     if (!next) return;
@@ -351,7 +356,7 @@ export function createSession({
 
   function rotateSelected() {
     dragCancel();
-    if (!sel?.itemId) return;
+    if (mode !== 'build' || !sel?.itemId) return;
     const { itemId } = sel;
     const next = attempt(() => model.rotateItem(house(), itemId), WORDS.noTurn);
     if (!next) return;
@@ -384,7 +389,7 @@ export function createSession({
 
   function setTool(next) {
     dragCancel();
-    if (next === tool) return;
+    if (mode !== 'build' || next === tool) return;
     tool = next;
     if (tool === 'paint' || (tool === 'rooms' && sel?.itemId)) sel = null;
     showSelection();
@@ -445,7 +450,7 @@ export function createSession({
   return {
     start,
     gestures: {
-      tap, hold: ({ roomId }) => select({ roomId }),
+      tap, hold: ({ roomId }) => { if (mode === 'build') select({ roomId }); },
       dragStart, dragMove, dragEnd, dragCancel, pan, pinch,
     },
     hitTest, canDrag, canHold,

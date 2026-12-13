@@ -190,6 +190,40 @@ test('walking: two fingers at once, then every finger lost stops the walker', ()
   assert.equal(frames.length, 0, 'no frames while standing still');
 });
 
+test('build buttons are gone while walking, and the joystick only shows then', () => {
+  const build = ['top', 'bar', 'tray', 'bin', 'turn', 'handle'];
+  const shown = (name) => nodes().some((n) => n.className.split(' ').includes(name) && !n.hidden);
+  const walking = doc.body.dataset.mode === 'walk';
+  if (walking) click('Back to building');
+  assert.ok(shown('top') && shown('bar') && !shown('stick') && !shown('back'));
+  click('Walk in my house');
+  for (const name of build) assert.equal(shown(name), false, name);
+  assert.ok(shown('stick') && shown('back'));
+  win.dispatchEvent(new Event('resize'));
+  runFrames(3);
+  for (const name of build) assert.equal(shown(name), false, `${name} after a resize`);
+  click('Back to building');
+  assert.ok(shown('top') && shown('bar') && !shown('stick') && !shown('back'));
+  if (walking) click('Walk in my house');
+});
+
+test('turning the phone frames the house again; other size changes do not', () => {
+  let framed = 0;
+  const { frameHouse } = view;
+  view.frameHouse = () => { framed++; frameHouse(); };
+  const size = (w, h) => {
+    Object.assign(globalThis, { innerWidth: w, innerHeight: h });
+    win.dispatchEvent(new Event('resize'));
+  };
+  size(WIDTH, HEIGHT - 60);
+  assert.equal(framed, 0);
+  size(HEIGHT, WIDTH);
+  assert.equal(framed, 1);
+  size(WIDTH, HEIGHT);
+  assert.equal(framed, 2);
+  view.frameHouse = frameHouse;
+});
+
 test('a double tap on the way out does not press what appears under the finger', () => {
   const before = store.get('crea-live.house');
   click('Back to building');

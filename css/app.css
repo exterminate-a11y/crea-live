@@ -247,6 +247,9 @@ button {
   transition: opacity 0.15s, transform 0.15s;
 }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
+/* Used when the buttons around the selection are near the top. */
+.toast.low { top: auto; bottom: calc(var(--bar) + var(--sb) + 14px); }
+[data-tool="paint"] .toast.low { bottom: calc(var(--bar) + var(--tray) + var(--sb) + 14px); }
 .note {
   position: absolute;
   top: 50%;
@@ -276,10 +279,7 @@ button {
 
 /* Walk mode */
 
-.stick, .back { display: none; }
-[data-mode="walk"] .back { display: flex; }
-[data-mode="walk"] .stick { display: block; }
-[data-mode="walk"] :is(.top, .bar, .tray, .float, .stick {
+.stick {
   position: absolute;
   top: calc(100% - var(--sb) - 92px);
   left: calc(var(--sl) + 92px);
@@ -331,6 +331,7 @@ button {
   .parts .part { flex-direction: column; gap: 0; font-size: 13px; }
   .swatches { flex-wrap: wrap; gap: 6px; padding: 2px; align-content: flex-start; min-height: 0; overflow: hidden auto; touch-action: pan-y; }
   .sheet { max-height: 88%; }
+  .toast.low, [data-tool="paint"] .toast.low { bottom: calc(var(--sb) + 14px); }
   .start { right: calc(var(--bar) + var(--sr) + 14px); bottom: calc(var(--sb) + 14px); border-radius: 20px 4px 20px 20px; }
 }
 

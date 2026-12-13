@@ -424,3 +424,66 @@ test('an edit that cuts a room off says so once, and joining it again is quiet',
   drop(-41);
   assert.equal(told(), 1);
 });
+
+test('nothing can be changed while walking', () => {
+  const r = rig();
+  r.session.addRoom('living');
+  r.session.addItem('lamp');
+  r.session.setPaint('red');
+  const roomId = r.session.house.rooms[0].id;
+  const itemId = r.session.house.items[0].id;
+  for (const sel of [{ roomId }, { itemId }]) {
+    const steps = r.steps();
+    // Counting the steps undoes and redoes everything, which drops the selection.
+    r.session.setTool(sel.itemId ? 'stuff' : 'rooms');
+    r.session.gestures.tap({ target: { itemId: null, roomId, ...sel } });
+    assert.deepEqual(r.session.state.sel, sel);
+    const before = r.session.house;
+    const stored = JSON.stringify([...r.storage.data]);
+    const { tool } = r.session.state;
+    assert.ok(r.session.enterWalk());
+    const { session: s } = r;
+    const edits = [
+      () => s.addRoom('kitchen'), () => s.addItem('bed'), () => s.removeSelected(), () => s.rotateSelected(),
+      () => s.undo(), () => s.redo(), () => s.setTool('paint'),
+      () => s.gestures.tap({ target: { roomId } }), () => s.gestures.hold({ roomId }),
+      ...[{ handle: 'e' }, { roomId }, { roomId, itemId }].map((target) => () => {
+        s.gestures.dragStart({ target, x: 100, y: 200 });
+        s.gestures.dragMove({ x: 200, y: 300 });
+        s.gestures.dragEnd();
+      }),
+    ];
+    for (const edit of edits) {
+      edit();
+      assert.equal(s.house, before, edit.toString());
+      assert.equal(s.state.mode, 'walk');
+      assert.equal(s.state.tool, tool, edit.toString());
+      assert.equal(s.state.dragging, null);
+      assert.deepEqual(s.state.sel, sel, edit.toString());
+    }
+    s.exitWalk();
+    assert.equal(r.steps(), steps);
+    assert.equal(JSON.stringify([...r.storage.data]), stored);
+  }
+  assert.deepEqual(r.errors, []);
+});
+
+test('a new room of each type takes at least five things, also with a doorway on two sides', () => {
+  for (const { id: type } of ROOM_TYPES) {
+    const r = rig();
+    r.session.addRoom(type);
+    const roomId = r.session.house.rooms[0].id;
+    for (let i = 0; i < 2; i++) {
+      r.session.setTool('rooms');
+      r.session.gestures.tap({ target: { roomId } });
+      r.session.addRoom('bedroom');
+    }
+    r.session.gestures.tap({ target: { roomId } });
+    for (const kind of ['bed', 'table', 'toilet', 'arcade', 'lamp']) {
+      r.session.setTool('rooms');
+      r.session.gestures.tap({ target: { roomId } });
+      r.session.addItem(kind);
+    }
+    assert.equal(r.session.house.items.filter((item) => item.roomId === roomId).length, 5, type);
+  }
+});

@@ -7,7 +7,7 @@ import { createSession } from './session.js';
 import { createGestures } from './gestures.js';
 import { createWalkInput } from './walkinput.js';
 import { createLoop } from './loop.js';
-import { roomButtons, itemButtons } from './overlay.js';
+import { roomButtons, itemButtons, toastGoesLow } from './overlay.js';
 import { WORDS } from './words.js';
 
 const LOCK_MS = 350; // ignores the second half of an excited double tap after the screen changes
@@ -76,6 +76,8 @@ export function startApp(view) {
   let area = null;
   let shown = '';
   let sweep = null;
+  let sideways = innerWidth > innerHeight;
+  let toastPlaced = true;
 
   const lock = () => { lockUntil = performance.now() + LOCK_MS; };
   const press = (fn) => () => {
@@ -89,6 +91,7 @@ export function startApp(view) {
   const redo = button('round', '↪' + TEXT, 'Redo', press(() => session.redo()));
   const warn = button('round warn', '⚠️', 'Not saved. Tap to try again.', press(() => session.retrySave()));
   const walkBtn = button('go', '🚶', 'Walk in my house', press(() => {
+    closeSheet();
     const ok = session.enterWalk();
     if (ok) lock();
     else openSheet('rooms');
@@ -98,7 +101,7 @@ export function startApp(view) {
   // Bottom bar
   const tools = {
     rooms: button('tool', '🏠', 'Rooms', press(() => pickTool('rooms')), 'Rooms'),
-    stuff: button('tool', '🛋️', 'Furniture', press(() => pickTool('stuff')), 'Stuff'),
+    stuff: button('tool', '🪑', 'Furniture', press(() => pickTool('stuff')), 'Stuff'),
     paint: button('tool', '🎨', 'Paint', press(() => pickTool('paint')), 'Paint'),
   };
   const add = button('add', '➕', 'Add a room', press(() => openSheet(session.state.tool)), 'Add');
@@ -143,7 +146,7 @@ export function startApp(view) {
   sheet.hidden = true;
 
   // Walk controls
-  const back = button('go back', '🏠', 'Back to building', press(() => { session.exitWalk(); lock(); }), 'Build');
+  const back = button('go back', '🔨', 'Back to building', press(() => { session.exitWalk(); lock(); }), 'Build');
   const knob = el('div', 'knob');
   const stick = el('div', 'stick', { 'aria-hidden': 'true' }, knob);
 
@@ -151,6 +154,12 @@ export function startApp(view) {
   const safe = el('div', 'safe', { 'aria-hidden': 'true' });
 
   ui.append(safe, ...Object.values(floats), top, startHint, tray, bar, shade, sheet, stick, back, toast, note);
+
+  function sayInView(text) {
+    toastPlaced = false;
+    say(text);
+    loop.wake();
+  }
 
   // --- gestures ---
 
@@ -252,6 +261,10 @@ export function startApp(view) {
       node.hidden = !p;
       if (p) node.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
     }
+    if (!toastPlaced) {
+      toastPlaced = true;
+      toast.classList.toggle('low', toastGoesLow(Object.values(spots), clearArea()));
+    }
   }
 
   function refresh() {
@@ -264,6 +277,11 @@ export function startApp(view) {
     body.dataset.mode = s.mode;
     body.dataset.tool = s.tool;
     area = null;
+    // Done with `hidden` and not in the stylesheet, so that build buttons are gone while walking in any case.
+    const walking = s.mode === 'walk';
+    for (const node of [top, bar, tray]) node.hidden = walking;
+    for (const node of [stick, back]) node.hidden = !walking;
+    if (walking) for (const node of Object.values(floats)) node.hidden = true;
     undo.disabled = !s.canUndo;
     redo.disabled = !s.canRedo;
     warn.hidden = s.saveOk;
@@ -272,7 +290,7 @@ export function startApp(view) {
     for (const [id, b] of swatches) b.setAttribute('aria-pressed', String(id === s.paintId));
     add.setAttribute('aria-label', s.tool === 'stuff' ? 'Add furniture' : 'Add a room');
     add.classList.toggle('pulse', s.empty);
-    startHint.hidden = !s.empty;
+    startHint.hidden = walking || !s.empty;
   }
 
   // --- sheets ---
@@ -287,7 +305,7 @@ export function startApp(view) {
     if (kind === 'stuff' && !session.state.empty) {
       for (const it of ITEMS) cards.append(card(it, () => session.addItem(it.kind)));
     } else {
-      if (kind === 'stuff') say(WORDS.roomFirst);
+      if (kind === 'stuff') sayInView(WORDS.roomFirst);
       for (const r of ROOM_TYPES) cards.append(card(r, () => session.addRoom(r.id)));
     }
     sheet.hidden = false;
@@ -315,11 +333,16 @@ export function startApp(view) {
     letGo();
     area = null;
     view.resize();
+    // After turning the phone, the old zoom and position rarely suit the new shape.
+    if (sideways !== innerWidth > innerHeight) {
+      sideways = !sideways;
+      view.frameHouse();
+    }
     refresh();
     frame(0);
   }
 
-  session = createSession({ view, store: createStore(storage()), clearArea, onChange: refresh, say, tell });
+  session = createSession({ view, store: createStore(storage()), clearArea, onChange: refresh, say: sayInView, tell });
   refresh();
   view.resize();
   session.start();
