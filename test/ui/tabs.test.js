@@ -719,7 +719,7 @@ test('what a tab of the first app stores comes into the tab that has that house,
 
 // --- long random play ---
 
-const SEEDS = Number(process.env.PLAY_SEEDS ?? 30);
+const SEEDS = Number(process.env.PLAY_SEEDS ?? 60);
 const FIRST_SEED = Number(process.env.PLAY_FROM ?? 1);
 const STEPS = 80;
 const THEIRS = { 'other-app.data': 'x', 'crea-live.backup': '{a', 'crea-live.backup.other-tab': 'b' };
@@ -765,6 +765,7 @@ function play(seed, counts) {
   const lastLook = new Map(); // id -> the last version that could be read
   const lastSave = new Map(); // id -> its last text
   const firstLooks = new Set(firstApp ? [looks(firstApp)] : []); // the versions its house has had
+  const files = []; // copies saved along the way
   const bases = new Map(); // tab -> the last version it had in common with the store
   const look = () => {
     const entries = entriesIn(storage);
@@ -797,7 +798,7 @@ function play(seed, counts) {
   for (let n = 0; n < STEPS; n++) {
     const t = rng.pick(open);
     const s = t.session;
-    let kind = rng.pick(['edit', 'edit', 'edit', 'edit', 'undo', 'redo', 'walk', 'walk', 'open', 'create', 'rename', 'rename other', 'remove', 'bring back', 'retry', 'hide', 'hide', 'show', 'show', 'leave', 'fill', 'fail', 'mend', 'mend', 'damage', 'lose', 'clear', 'newer', 'first app']);
+    let kind = rng.pick(['edit', 'edit', 'edit', 'edit', 'undo', 'redo', 'walk', 'walk', 'open', 'create', 'rename', 'rename other', 'remove', 'bring back', 'retry', 'hide', 'hide', 'show', 'show', 'leave', 'fill', 'fail', 'mend', 'mend', 'damage', 'lose', 'clear', 'newer', 'first app', 'open copy']);
     if (hidden.has(t) && !['leave', 'fill', 'fail', 'mend', 'damage', 'lose', 'clear', 'newer', 'first app'].includes(kind)) kind = 'show';
     if (storage.fails && rng.next() < 0.3) kind = 'mend';
     look();
@@ -814,6 +815,7 @@ function play(seed, counts) {
     const screens = new Set(open.map(screen));
     const label = `seed ${seed}, step ${n}, ${kind}`;
     const texts = t.told.length;
+    let opened = false;
 
     if (kind === 'edit') {
       if (s.house.rooms.length > 4) { s.gestures.tap({ target: { roomId: s.house.rooms[0].id } }); s.removeSelected(); }
@@ -823,6 +825,7 @@ function play(seed, counts) {
     else if (kind === 'walk') { if (s.state.mode === 'walk') s.exitWalk(); else s.enterWalk(); }
     else if (kind === 'open' && one) s.openHouse(one.id);
     else if (kind === 'create') s.newHouse();
+    else if (kind === 'open copy') opened = s.openCopy(rng.pick(files.length ? files : [toJSON(s.house)]));
     else if (kind === 'rename') s.renameHouse(openId, `N${seed}-${n}`);
     else if (kind === 'rename other' && one) s.renameHouse(one.id, `O${seed}-${n}`);
     else if (kind === 'remove') { const target = rng.next() < 0.5 ? openId : one?.id; if (target && (target !== openId || all.some((e) => e.id === openId))) s.removeHouse(target); }
@@ -851,6 +854,13 @@ function play(seed, counts) {
     const after = look();
     const stored = (look) => after.some((e) => e.look === look && (!e.removed || e === removedIn(after)));
     const now = screen(t);
+    if (opened) {
+      const { id } = s.house;
+      assert.ok(!before.some((e) => e.id === id), `${label}: the copy has a place of its own`);
+      assert.ok(after.some((e) => e.id === id && e.look === now), `${label}: the copy is stored`);
+      owed.set(now, label);
+    }
+    if (n % 7 === 0) files.push(toJSON(s.house));
     const made = { edit: 1, undo: 1, redo: 1, rename: 1 }[kind];
     if (made && now !== shown) {
       // Changed by the player: the version before it has gone on. It could be one that just came in, then both stay.

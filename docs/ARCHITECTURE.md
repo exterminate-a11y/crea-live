@@ -82,6 +82,7 @@ After a room was moved, added or made another size, the items that have to move 
 - `open(id)` -> `{ house, problem }`: reads a house and, when it can be read, makes it the one `load()` gives next time
 - `save(house)` -> `{ ok, problem }`: stores it under its own id and makes it the one that is open. Gives up the last removed house when it needs the space. It writes over the version that this store read with `load` or `open` or wrote last itself, and over the same house, and refuses otherwise. A version is known by its text, so one that another tab has changed and changed back counts as the one this store read
 - `news(house)` -> null when the store has no other version of this house than that one, else `{ house, problem, mine }`: the version that is there, or why there is none, and whether the given house could be in no other place. When storage cannot be read that is true for a house this store has read or written
+- `add(house)` -> `{ ok, problem, id }`: puts a house from a file after the others and makes it the one that is open. It keeps its id when no house has it and no removed house has left something under it, and gets a new one otherwise, so it never goes over another house. `id` tells which
 - `setAside(house)` -> `{ ok, problem, id }`: keeps a house that `save` refused, under a new id when its own place is taken. The same house in the list is used instead of a second copy; the same means the same name, rooms and furniture
 - `rename(id, name)` -> `{ ok, problem }`: another name for a house, without opening it
 - `remove(id)` -> `{ ok, problem }`: takes a house away but keeps the last one removed; `removed()` -> `{ id, name, house } | null`, with `name` and `house` as in `list()`; `restore()` -> `{ ok, problem, id }` puts it back
@@ -100,6 +101,16 @@ Several tabs can be open. A tab looks for news of the house it has open when it 
 A tab that is left stores what could be in no other place, also during a walk, and otherwise leaves the store as it is. When there is no space or a save fails, no house in the list is written over and the player is told. Storage that cannot be read is not told when a tab is shown again, but at the next save, when another house is opened, or when the tab is left.
 
 Browsers give a page no lock on this storage. A save reads what is there and writes right after that, without a pause, but two tabs that save in the same instant could still write over each other.
+
+### Copies in files
+
+`src/ui/copies.js` gives a parent a house as a file, from the page "For grown-ups" below the list of houses:
+- `saveCopy(house)` -> boolean: hands the browser a file with the text of `toJSON(house)`, through a link with `download`. False when the file would be over the limit for opening
+- `readCopy(file)` -> a promise of `{ text, problem }`. A file over 500 KB (512,000 bytes) is `'too-big'` and is not read; one that cannot be read is `'unreadable'`
+
+The session's `openCopy(text)` does the rest: it checks the text with `fromJSON`, saves what is unsaved in the open house as before opening any other, and puts the new one in the store with `add`. Opening the same file twice gives two houses. When a file cannot be opened, the player is told why, no house is added, and the open house stays. As with any save, the last removed house is given up when the new one needs its space.
+
+Only houses that can be read are offered for saving. The open one is saved as it is on the screen, also when the storage is full. The app cannot see whether the browser kept the file.
 
 ## View API
 

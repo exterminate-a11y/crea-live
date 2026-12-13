@@ -375,6 +375,7 @@ test('blocked storage gives a problem from every method', () => {
   assert.deepEqual(store.open('a'), { house: null, problem });
   assert.deepEqual(store.remove('a'), { ok: false, problem });
   assert.deepEqual(store.restore(), { ok: false, problem, id: null });
+  assert.deepEqual(store.add(a), { ok: false, problem, id: null });
   assert.equal(store.removed(), null);
   for (const length of [undefined, NaN, '1']) assert.deepEqual(createStore({ ...ignoring, length }).list(), { houses: [], problem });
   for (const storage of [blocked, ignoring, { ...ignoring, length: undefined }]) assert.deepEqual(createStore(storage).save(a), { ok: false, problem });
@@ -571,6 +572,43 @@ test('a house that cannot be set aside leaves nothing behind', () => {
   assert.deepEqual([...storage.data], before);
 });
 
+test('a house that is added goes over no other one: its id is kept only when nothing is stored under it', () => {
+  const storage = filled(a, b, c, d);
+  const store = createStore(storage);
+  for (const id of ['b', 'c']) store.remove(id); // of b only the note is left
+  storage.data.set(keyOf('damaged'), '5 0000 {oops');
+  storage.data.set(keyOf('newer'), `6 0000 ${newer}`);
+  for (const id of ['a', 'b', 'c', 'damaged', 'newer', 'free']) {
+    const before = [...storage.data].filter(([key]) => key !== 'crea-live.open');
+    const listed = ids(storage);
+    const { id: place, ...result } = store.add({ ...d, id });
+    assert.deepEqual(result, OK, id);
+    assert.equal(place === id, id === 'free', id);
+    assert.deepEqual(ids(storage), [...listed, place], 'after the others');
+    for (const [key, text] of before) assert.equal(storage.data.get(key), text, `${id}: ${key}`);
+    const added = { ...d, id: place };
+    assert.deepEqual(createStore(storage).load().house, added, 'it is the one that is open');
+    assert.equal(store.news(added), null);
+    assert.deepEqual(store.save(changed(added)), OK, 'and this store goes on with it');
+  }
+  assert.equal(store.removed().id, 'c');
+});
+
+test('a house that cannot be added leaves nothing behind', () => {
+  for (const id of ['a', 'new']) {
+    const storage = filled(b, a);
+    const before = [...storage.data];
+    const { setItem } = storage;
+    storage.setItem = (key, text) => {
+      setItem(key, text);
+      throw new Error('late');
+    };
+    assert.deepEqual(createStore(storage).add({ ...c, id }), { ok: false, problem: 'unavailable', id: null });
+    storage.setItem = setItem;
+    assert.deepEqual([...storage.data], before);
+  }
+});
+
 test('another name changes one house and not what is open', () => {
   const [storage, one, other] = two();
   assert.deepEqual(one.rename('b', 'Castle'), OK);
@@ -691,6 +729,8 @@ test('whichever call to the storage fails, no house is lost, doubled or hidden',
     // The place it has does not matter for these, so one is enough.
     const one = { ...c, id: somewhere[0] ?? 'none', name: 'Edited' };
     operations['set aside'] = [(store) => { store.open(one.id); return store.setAside(one); }, 'new'];
+    operations['add under an id in use'] = [(store) => store.add(one), 'new'];
+    operations['add under a free id'] = [(store) => store.add({ ...a, id: 'brand-new' }), 'brand-new'];
     operations.news = [(store) => { store.news(one); }];
     // A house that is set aside gets an id that is made up.
     const plain = ({ listed, removed }) => ({ removed, listed: listed.map((entry) => (entry.house?.name === 'Edited' && !somewhere.includes(entry.id) ? { ...entry, id: 'new', house: { ...entry.house, id: 'new' } } : entry)) });
@@ -734,11 +774,20 @@ test('whichever call to the storage fails, no house is lost, doubled or hidden',
             const note = (from) => from.data.get('crea-live.taken');
             const kept = !storage.data.get(keyOf(before.removed?.id))?.endsWith(' gone');
             if (before.removed && !(changes && result.ok) && note(storage) === note(start)) assert.ok(kept, label);
-            if (before.removed && result?.ok && /^(save|set|rename)/.test(name) && how !== 'full') assert.ok(kept, label);
+            if (before.removed && result?.ok && /^(save|set|rename|add)/.test(name) && how !== 'full') assert.ok(kept, label);
             // Trying again once the storage works ends up where it would have without the failure.
             if (changes && !result.ok) {
               run(createStore(storage));
-              assert.deepEqual(look(storage).listed, goal.listed, `${label}, then again`);
+              const again = look(storage).listed;
+              const extra = again.length - goal.listed.length;
+              // A house that was stored while everything after that failed could not be taken away again, so
+              // adding it a second time gives two. That is the one way to get a house twice.
+              if (extra && name.startsWith('add') && lasting) {
+                assert.equal(extra, 1, label);
+                const bare = ({ house: { id, ...rest } }) => rest;
+                assert.deepEqual(bare(again.at(-1)), bare(again.at(-2)), label);
+                assert.deepEqual(again.slice(0, -2), goal.listed.slice(0, -1), label);
+              } else assert.deepEqual(again, goal.listed, `${label}, then again`);
             }
           }
         }
@@ -773,13 +822,21 @@ test('a long random use matches a simple model', () => {
     for (let n = 0; n < 60; n++) {
       const store = rng.pick(stores);
       const one = live().length ? rng.pick(live()) : null;
-      const kind = rng.pick(['make', 'edit', 'edit', 'edit', 'open', 'remove', 'remove', 'restore', 'reopen', 'damage', 'old app', 'old app']);
+      const kind = rng.pick(['make', 'edit', 'edit', 'edit', 'open', 'remove', 'remove', 'restore', 'reopen', 'damage', 'old app', 'old app', 'add']);
       counts[kind] = (counts[kind] ?? 0) + 1;
       if (kind === 'make') {
         const next = { ...randomHouse(rng, rng.int(0, 3), 0), id: `made-${seed}-${n}` };
         assert.deepEqual(store.save(next), OK);
         put({ id: next.id, house: next, text: toJSON(next) });
         open = next.id;
+      } else if (kind === 'add') {
+        // Under an id that is free, in use, that of the removed house, or one of a house that is gone for good.
+        const next = { ...randomHouse(rng, rng.int(0, 3), 0), id: rng.pick([`added-${seed}-${n}`, ...all.map(({ id }) => id), ...gone]) };
+        const { ok, id } = store.add(next);
+        assert.ok(ok);
+        assert.equal(id === next.id, !gone.has(next.id) && !all.some((other) => other.id === next.id));
+        put({ id, house: { ...next, id }, text: toJSON({ ...next, id }) });
+        open = id;
       } else if (kind === 'edit' && one) {
         const { next } = randomEdit(rng, one.house ?? { ...a, id: one.id });
         assert.deepEqual(edit(store, next), one.house ? OK : { ok: false, problem: 'damaged' });
@@ -834,5 +891,5 @@ test('a long random use matches a simple model', () => {
       }
     }
   }
-  for (const kind of ['make', 'edit', 'open', 'remove', 'restore', 'reopen', 'damage', 'old app']) assert.ok(counts[kind] > 100, kind);
+  for (const kind of ['make', 'edit', 'open', 'remove', 'restore', 'reopen', 'damage', 'old app', 'add']) assert.ok(counts[kind] > 100, kind);
 });

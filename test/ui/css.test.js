@@ -141,6 +141,16 @@ test('a name can be typed in Safari: selecting is on, and the text is large enou
   assert.ok(parseInt(value('font-size', ['.name-input'], 320, 568), 10) >= 16);
 });
 
+test('what is for the parent is as easy to tap as the rest, and long names stay inside on a narrow phone', () => {
+  for (const name of ['.grown-ups', '.copy-open', '.copy-save']) {
+    for (const size of ['min-width', 'min-height']) assert.equal(value(size, ['.btn', name], 320, 568), 'var(--btn)', name);
+  }
+  for (const name of ['.copy-open', '.copy-save']) assert.equal(value('width', [name], 320, 568), '100%');
+  assert.equal(value('min-width', ['.copy-save .words'], 320, 568), '0');
+  assert.equal(value('overflow-wrap', ['.copy-save .words'], 320, 568), 'anywhere');
+  assert.equal(value('position', ['.home-first', '.houses-words'], 320, 568), undefined, 'the reminder covers nothing');
+});
+
 test('floor plans have the shape the rooms are worked out for', () => {
   assert.equal(value('aspect-ratio', ['.plan'], 320, 568), '3 / 2');
 });

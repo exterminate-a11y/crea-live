@@ -2,15 +2,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { resolveObjectURL } from 'node:buffer';
 import { createHouseScene } from '../../src/view/scene.js';
 import { WORDS } from '../../src/ui/words.js';
 import { createStore } from '../../src/model/store.js';
 import { GROUPS, ITEMS, PAINTS, PATTERNS } from '../../src/model/catalog.js';
+import { toJSON } from '../../src/model/save.js';
 import { addRoom, createHouse, removeRoom, renameHouse } from '../../src/model/house.js';
 
 const WIDTH = 320;
 const HEIGHT = 568;
 let clock = 1000;
+const clicked = []; // what the app itself clicked, which opens a file or a download
 
 class Node_ extends EventTarget {
   constructor(tag) {
@@ -34,6 +37,7 @@ class Node_ extends EventTarget {
   focus() { doc.activeElement = this; }
   blur() { doc.activeElement = null; this.dispatchEvent(new Event('blur')); }
   select() { this.selected = true; }
+  click() { clicked.push(this); }
   /** Understands lists of tag and class names. */
   closest(selector) {
     return selector.split(', ').some((s) => (s[0] === '.' ? this.className.split(' ').includes(s.slice(1)) : this.tag === s)) ? this : null;
@@ -830,6 +834,197 @@ test('the buttons in the top row are in the order the stylesheet counts on', () 
   assert.deepEqual(classed('top').children.map((n) => n.attrs['aria-label']), [
     'My houses', 'Undo', 'Redo', 'Not saved. Tap to try again.', 'Walk in my house',
   ]);
+});
+
+// --- copies in files ---
+
+const picker = () => classed('picker');
+const settled = () => new Promise((done) => { setTimeout(done, 5); });
+/** Opens the page for the parent from the list, and gives its buttons for saving. */
+const copies = () => {
+  click('My houses');
+  press(classed('grown-ups'));
+  assert.equal(classed('houses-title').textContent, WORDS.grownUps);
+  return nodes().filter((n) => n.className.includes('copy-save'));
+};
+/** Picks a file the way a player does: the button, the files of the phone, and then the page learns of it. */
+const pick = (file) => {
+  clicked.length = 0;
+  click(WORDS.openCopy);
+  assert.deepEqual(clicked, [picker()], 'during the tap');
+  assert.equal(picker().value, '', 'so that the same file counts as a choice again');
+  picker().value = 'C:\\fakepath\\x.json';
+  picker().files = file ? [file] : [];
+  fire(picker(), 'change');
+};
+
+test('a parent saves a copy of a house from below the list and opens it again, with nothing but files', async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = () => assert.fail('no network');
+  click('My houses');
+  const order = classed('houses-body').children.map((n) => n.className);
+  assert.ok(order.indexOf('house-cards') < order.indexOf('btn grown-ups'), 'below the houses');
+  assert.equal(order.at(-1), 'btn grown-ups');
+  click('Go back');
+  const all = houses.list().houses;
+  const before = kept();
+  const rows = copies();
+  assert.deepEqual(rows.map((n) => n.attrs['aria-label']), all.map(({ name }) => WORDS.saveCopy(name)));
+  clicked.length = 0;
+  clock += 1000;
+  for (let i = 0; i < 2; i++) fire(rows[0], 'click');
+  assert.equal(clicked.length, 1, 'a double tap makes one file');
+  const [link] = clicked;
+  assert.deepEqual([link.tag, link.attrs.download], ['a', `Crea-live ${all[0].name}.json`]);
+  const text = await resolveObjectURL(link.attrs.href).text();
+  assert.equal(text, toJSON(all[0].house));
+  assert.equal(kept(), before, 'saving a copy changes nothing here');
+  pick(new File([text], 'x.json'));
+  await settled();
+  assert.equal(screen().hidden, true, 'the house is on the screen');
+  const { id, ...opened } = saved();
+  const { id: first, ...original } = all[0].house;
+  assert.deepEqual(opened, original);
+  assert.notEqual(id, first);
+  assert.equal(houses.list().houses.length, all.length + 1);
+  globalThis.fetch = real;
+});
+
+test('the open house is copied as it is on the screen, also when it could not be saved', async () => {
+  const { setItem } = win.localStorage;
+  win.localStorage.setItem = () => { throw new Error('no'); };
+  const { length } = saved().rooms;
+  click('Add a room');
+  click('Kitchen');
+  dismiss();
+  const rows = copies();
+  clicked.length = 0;
+  press(rows.at(-1));
+  assert.equal(JSON.parse(await resolveObjectURL(clicked[0].attrs.href).text()).rooms.length, length + 1);
+  win.localStorage.setItem = setItem;
+  click('Go back');
+  click('Go back');
+  fire(win, 'pagehide');
+  dismiss();
+});
+
+test('every file that cannot be opened is told, changes nothing and leaves the page open for another try', async () => {
+  let reads = 0;
+  const fake = (size, text) => ({ size, text: async () => { reads++; return text(); } });
+  const good = toJSON(createHouse({ name: 'Padded' }));
+  copies();
+  for (const [file, problem] of [
+    [fake(512_001, () => good), 'too-big'],
+    [fake(9, () => { throw new Error('gone'); }), 'unreadable'],
+    [new File(['{oops'], 'x.json'), 'damaged'],
+    [new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], 'photo.jpg'), 'damaged'],
+    [new File(['{"version":999}'], 'x.json'), 'newer-save'],
+    [new File([good.padEnd(512_001)], 'x.json'), 'too-big'],
+  ]) {
+    const before = kept();
+    pick(file);
+    await settled();
+    assert.equal(classed('note-text').textContent, WORDS.copy[problem]);
+    assert.equal(classed('note').hidden, false);
+    assert.equal(kept(), before);
+    assert.equal(classed('houses-title').textContent, WORDS.grownUps);
+    assert.equal(screen().hidden, false);
+    dismiss();
+  }
+  assert.equal(reads, 1, 'the one that is too big is not read');
+  pick(null);
+  await settled();
+  assert.equal(classed('note').hidden, true, 'choosing nothing is fine');
+  pick(new File([good.padEnd(512_000)], 'x.json'));
+  await settled();
+  assert.equal(saved().name, 'Padded', 'exactly the limit still opens');
+});
+
+test('a file that arrives late does not open when the player has gone on or picked another one', async () => {
+  const slow = () => {
+    let give;
+    const text = new Promise((done) => { give = done; });
+    return { size: 9, text: () => text, give: (name) => give(toJSON(createHouse({ name }))) };
+  };
+  copies();
+  const left = slow();
+  pick(left);
+  click('Go back');
+  let before = kept();
+  left.give('Left');
+  await settled();
+  assert.equal(kept(), before);
+  assert.equal(screen().hidden, false);
+  click('Go back');
+  copies();
+  const [one, two] = [slow(), slow()];
+  pick(one);
+  pick(two);
+  before = kept();
+  one.give('One');
+  await settled();
+  assert.equal(kept(), before);
+  two.give('Two');
+  await settled();
+  assert.equal(saved().name, 'Two');
+  assert.ok(!houses.list().houses.some(({ name }) => ['Left', 'One'].includes(name)));
+});
+
+test('a change from another tab while the files are shown does not get in the way of opening one', async () => {
+  copies();
+  clicked.length = 0;
+  click(WORDS.openCopy);
+  const input = picker();
+  houses.save(addRoom(createHouse({ name: 'Meanwhile' }), 'bedroom').house);
+  fire(win, 'storage');
+  assert.ok(nodes().some((n) => n.attrs['aria-label'] === WORDS.saveCopy('Meanwhile')), 'the page follows');
+  assert.equal(picker(), input);
+  input.files = [new File([toJSON(createHouse({ name: 'Picked' }))], 'x.json')];
+  fire(input, 'change');
+  await settled();
+  assert.equal(saved().name, 'Picked');
+});
+
+test('a house that cannot be read is not offered for a copy, and one that is too big is told', () => {
+  store.set('crea-live.house.x', '8 0000 {oops');
+  store.set('crea-live.house.y', '9 0000 {"version":999,"name":"Later"}');
+  const rooms = [];
+  for (let x = -200; x < 190; x += 3) for (let z = -200; z < 190; z += 3) {
+    if (rooms.length < 4000) rooms.push({ id: `r${rooms.length + 1}`, type: 'bedroom', x, z, w: 3, d: 3, wall: 'red', floor: 'red', wallPattern: 'plain', floorPattern: 'plain' });
+  }
+  store.set('crea-live.house.z', `10 0000 ${JSON.stringify({ version: 2, id: 'z', name: 'Giant', nextId: 9999, rooms, items: [] })}`);
+  const rows = copies();
+  const readable = houses.list().houses.filter(({ house }) => house);
+  assert.equal(readable.length, houses.list().houses.length - 2);
+  assert.deepEqual(rows.map((n) => n.attrs['aria-label']), readable.map(({ name }) => WORDS.saveCopy(name)));
+  clicked.length = 0;
+  press(rows.find((n) => n.attrs['aria-label'] === WORDS.saveCopy('Giant')));
+  assert.deepEqual(clicked, []);
+  assert.equal(classed('note-text').textContent, WORDS.tooBigToCopy);
+  dismiss();
+  for (const id of ['x', 'y', 'z']) store.delete(`crea-live.house.${id}`);
+  click('Go back');
+  click('Go back');
+});
+
+test('the reminder about the home screen only shows in Safari on an iPhone, below the houses', () => {
+  const shown = () => {
+    click('My houses');
+    const hint = classed('home-first');
+    const order = classed('houses-body').children.map((n) => n.className);
+    if (hint) assert.ok(order.indexOf('house-cards') < order.indexOf(hint.className));
+    click('Go back');
+    return hint?.textContent;
+  };
+  assert.equal('standalone' in navigator, false);
+  assert.equal(shown(), undefined, 'as on Android');
+  for (const value of [true, undefined, null]) {
+    Object.defineProperty(navigator, 'standalone', { value, configurable: true });
+    assert.equal(shown(), undefined, String(value));
+  }
+  Object.defineProperty(navigator, 'standalone', { value: false, configurable: true });
+  assert.equal(shown(), WORDS.homeFirst);
+  delete navigator.standalone;
 });
 
 // --- another tab ---

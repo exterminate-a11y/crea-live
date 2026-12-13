@@ -4,7 +4,7 @@ A building game for a phone. You make a house with your fingers: add rooms, pain
 
 ## Put it on the phone
 
-Do this **before** the first house is built. On an iPhone, a house built in Safari does not move along to the app on the home screen.
+Do this **before** the first house is built. On an iPhone, a house built in Safari does not move along to the app on the home screen by itself. In Safari, **My houses** has a reminder of this. A house that is already built can be moved [as a file](#save-a-copy-of-a-house).
 
 **iPhone**
 
@@ -23,7 +23,7 @@ After that it also works without internet. The first visit downloads about 1 MB.
 
 ## Where the houses are
 
-Houses are saved only on the phone, in the place where they were built. The app sends them nowhere, collects nothing and keeps no copy anywhere else, so nobody can bring a lost house back. The website that hosts the app does see that a phone downloads it, like every website does.
+Houses are saved only on the phone, in the place where they were built. The app sends them nowhere, collects nothing and keeps no copy anywhere else, so nobody can bring a lost house back unless you saved a copy. The website that hosts the app does see that a phone downloads it, like every website does.
 
 A house is gone when:
 
@@ -33,6 +33,16 @@ A house is gone when:
 - the phone is lost or reset.
 
 Without the icon on the home screen there is one more way: Safari deletes what a website has saved after seven days of using Safari without touching that website. Apps on the home screen are not affected by that rule.
+
+## Save a copy of a house
+
+A copy is a small file with one house in it. It stays when the houses in the app are gone, as long as you keep the file.
+
+**Save:** tap 🏘️, then **For grown-ups** at the bottom, then **Save a copy of** the house. The phone puts the file where it keeps downloads, or asks what to do with it. Check that it is there: the app cannot see that. The copy does not change along with the house, so save a new one now and then.
+
+**Open:** tap 🏘️, **For grown-ups**, **Open a copy**, and pick the file. The house comes into the list as one more house. It never replaces another one, so opening a copy twice gives two houses.
+
+To move a house from Safari to the app on the home screen, save a copy in Safari and open it in the app.
 
 ## Updates
 

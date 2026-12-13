@@ -177,6 +177,20 @@ export function createStore(storage) {
     }
   }
 
+  /** Stores a house after the others, under a new id when its own is in use or was used by a removed house. */
+  function place(house, entries) {
+    const own = entries.some((entry) => entry.id === house.id) ? copyHouse(house) : house;
+    const entry = { id: own.id, made: nextPlace(entries), removed: 0, save: toJSON(own) };
+    const key = keyOf(own.id);
+    try {
+      put(key, wrap(entry));
+    } catch (err) {
+      quietly(() => storage.removeItem(key)); // it can be there in spite of the error
+      throw err;
+    }
+    return entry;
+  }
+
   /** Changes an entry's <removed> number, or leaves it as it was. */
   function setRemoved(entry, removed, keep) {
     try {
@@ -306,18 +320,23 @@ export function createStore(storage) {
         const content = contentOf(checked);
         const own = entries.find((entry) => entry.id === checked.id);
         if (own && canReturn(own) && holds(own, content)) return { ok: false, problem: 'removed', id: null };
-        let entry = entries.find((other) => !other.removed && holds(other, content));
-        if (!entry) {
-          const copy = own ? copyHouse(checked) : checked;
-          entry = { id: copy.id, made: nextPlace(entries), removed: 0, save: toJSON(copy) };
-          const key = keyOf(copy.id);
-          try {
-            put(key, wrap(entry));
-          } catch (err) {
-            quietly(() => storage.removeItem(key)); // it can be there in spite of the error
-            throw err;
-          }
-        }
+        const entry = entries.find((other) => !other.removed && holds(other, content)) ?? place(checked, entries);
+        see(entry, checked);
+        remember(entry.id);
+        return { ok: true, problem: null, id: entry.id };
+      });
+    },
+
+    /**
+     * `{ ok, problem, id }`. Adds a house from somewhere else, such as a file, and makes it the one that is
+     * open. It never goes over another house, not even over the same one: then it gets a new id. `id` tells which.
+     */
+    add(house) {
+      const checked = asHouse(house);
+      return attempt({ ok: false, id: null }, () => {
+        const late = takeOver(put);
+        if (late) return { ok: false, problem: late.problem, id: null };
+        const entry = place(checked, stored());
         see(entry, checked);
         remember(entry.id);
         return { ok: true, problem: null, id: entry.id };

@@ -26,6 +26,16 @@ export const WORDS = {
   remove: 'Remove',
   lastChance: (name) => `Then you can’t bring back ${name} any more.`,
   forGood: 'I need its space, so you can’t bring it back.',
+
+  // For the parent, below the houses
+  homeFirst: 'For grown-ups: add Crea-live to the home screen first. Houses you build here stay here.',
+  grownUps: 'For grown-ups',
+  aboutCopies: 'Save a copy of a house as a file. If the house is ever lost here, open its copy.',
+  openCopy: 'Open a copy',
+  saveCopy: (name) => `Save a copy of ${name}`,
+  copyName: (name) => `Crea-live ${name || 'house'}`,
+  tooBigToCopy: 'This house is too big to save a copy.',
+
   card: {
     damaged: 'This house is broken. I can’t open it, but I keep it.',
     'newer-save': 'This house needs a newer Crea-live. It is safe!',
@@ -91,6 +101,16 @@ export const WORDS = {
     missing: 'I can’t find this house any more.',
     full: 'I can’t open this house now. Try again later.',
     unavailable: 'I can’t open this house now. Try again later.',
+  },
+  // A file could not be opened as a house.
+  copy: {
+    'too-big': 'This file is too big to be a house from Crea-live.',
+    unreadable: 'I can’t read this file. Try again, or pick another one.',
+    damaged: 'This file is not a house from Crea-live, or it is broken.',
+    'newer-save': 'This house needs a newer Crea-live. Close Crea-live, open it again, and then open the copy.',
+    full: 'There is no space for another house, so I did not open the copy.',
+    fullHelp: 'There is no space for another house, so I did not open the copy. Remove a house you don’t need. Then try again.',
+    unavailable: 'I can’t save houses here now, so I did not open the copy.',
   },
   rename: {
     damaged: 'I can’t change the name. This house is broken, but I keep it.',

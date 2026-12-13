@@ -320,6 +320,15 @@ button {
 .house-problem { font-size: 14px; }
 .house-tools { display: flex; justify-content: space-between; }
 
+/* For the parent, below everything that is for the child. */
+.home-first { margin-top: 20px; font-size: 15px; text-align: center; }
+.grown-ups { margin: 20px auto 0; padding: 0 16px; font-size: 15px; }
+.copies { display: grid; gap: 10px; max-width: 480px; margin: 0 auto; }
+.copy-open, .copy-save { width: 100%; padding: 6px 16px; font-size: 17px; }
+.copy-open { background: var(--sea); color: #fff; }
+.copy-save { justify-content: flex-start; text-align: left; }
+.copy-save .words { min-width: 0; overflow-wrap: anywhere; }
+
 .ask { display: grid; justify-items: center; gap: 10px; max-width: 360px; margin: 0 auto; }
 .ask .plan { width: 160px; }
 .ask .house-name { font-size: 20px; }

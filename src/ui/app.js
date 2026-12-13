@@ -218,7 +218,7 @@ export function startApp(view) {
   const shade = el('div', 'shade', { hidden: '', click: () => closeSheet() });
   sheet.hidden = true;
 
-  const housesScreen = createHousesScreen({ session: () => session, press, lock });
+  const housesScreen = createHousesScreen({ session: () => session, press, lock, tell });
 
   // Walk controls
   const back = button('go back', '🔨', 'Back to building', () => {}, 'Build');

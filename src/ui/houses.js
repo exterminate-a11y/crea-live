@@ -1,7 +1,9 @@
-// The "My houses" screen: the list, the question before a house is removed, and typing a name.
+// The "My houses" screen: the list, the question before a house is removed, typing a name, and the page
+// where a parent saves and opens copies.
 // Names are typed by players, so they go into the page as text only.
 
 import { el, button } from './dom.js';
+import { readCopy, saveCopy } from './copies.js';
 import { planOf } from './plan.js';
 import { WORDS } from './words.js';
 
@@ -32,15 +34,18 @@ const traceOf = ({ houses, problem, removed, full }) => JSON.stringify([houses, 
  * @param {() => object} o.session the app state
  * @param {(act: () => void) => () => void} o.press wraps what a button does
  * @param {() => void} o.lock ignores taps for a moment, for when other buttons appear under the finger
+ * @param {(text: string) => void} o.tell shows a message that waits to be dismissed
  */
-export function createHousesScreen({ session, press, lock }) {
+export function createHousesScreen({ session, press, lock, tell }) {
   const title = el('h2', 'houses-title');
   const content = el('div', 'houses-body scroll');
   let leave = close; // what the cross does
   let trace = null; // of the houses this page shows
   let redraw = null; // draws this page with the houses as they are now; null when it shows none
+  // Not part of the page it is used on: that can be drawn again while the phone shows its files.
+  const picker = el('input', 'picker', { type: 'file', accept: '.json,application/json', hidden: '' });
   const node = el('section', 'houses', { hidden: '', 'aria-label': WORDS.houses },
-    el('div', 'houses-head', {}, title, button('round', '✕', 'Go back', press(() => leave()))), content);
+    el('div', 'houses-head', {}, title, button('round', '✕', 'Go back', press(() => leave()))), content, picker);
 
   /** The houses as they are now, also when another tab has changed them. */
   function look() {
@@ -91,8 +96,43 @@ export function createHousesScreen({ session, press, lock }) {
     parts.push(el('div', 'house-cards', {},
       button('house-new', '➕', WORDS.newHouse, pressHere(() => { if (session().newHouse()) close(); }), WORDS.newHouse),
       ...houses.map(card)));
+    // Only Safari on an iPhone or iPad has this: false on a page, true in an app on the home screen.
+    if (navigator.standalone === false) parts.push(el('p', 'houses-words home-first', { text: WORDS.homeFirst }));
+    parts.push(button('grown-ups', '💾', WORDS.grownUps, pressHere(showCopies), WORDS.grownUps));
     show(WORDS.houses, close, ...parts);
   }
+
+  function showCopies() {
+    const now = look();
+    trace = traceOf(now);
+    redraw = showCopies;
+    const pick = () => {
+      picker.value = ''; // so that the same file can be picked again
+      picker.click();
+    };
+    show(WORDS.grownUps, showList, el('div', 'copies', {},
+      el('p', 'houses-words', { text: WORDS.aboutCopies }),
+      button('copy-open', '📂', WORDS.openCopy, pressHere(pick), WORDS.openCopy),
+      ...now.houses.filter((entry) => entry.house).map((entry) => {
+        const words = WORDS.saveCopy(nameOf(entry));
+        const save = () => {
+          if (saveCopy(entry.house)) lock(); // a double tap makes one file
+          else tell(WORDS.tooBigToCopy);
+        };
+        return button('copy-save', '💾', words, pressHere(save), words);
+      })));
+  }
+
+  let picked = null; // the file that was picked last
+  picker.addEventListener('change', async () => {
+    const [file] = picker.files;
+    if (!file) return;
+    picked = file;
+    const { text, problem } = await readCopy(file);
+    if (picked !== file || redraw !== showCopies) return; // another one was picked, or the page is gone
+    if (problem) tell(WORDS.copy[problem]);
+    else if (session().openCopy(text)) close();
+  });
 
   function card(entry) {
     const { id, house, problem, open, kept } = entry;

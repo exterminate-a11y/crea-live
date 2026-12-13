@@ -4,6 +4,7 @@
 import * as model from '../model/house.js';
 import { groups } from '../model/layout.js';
 import { createHistory } from '../model/history.js';
+import { fromJSON } from '../model/save.js';
 import { startWalk, buildWorld, step } from '../model/walk.js';
 import { createPets, stepPets } from '../model/pets.js';
 import { itemKind } from '../model/catalog.js';
@@ -750,6 +751,28 @@ export function createSession({
     return true;
   }
 
+  /** Adds the house in the text of a file to the others and opens it. True when that worked. */
+  function openCopy(text) {
+    dragCancel();
+    if (mode !== 'build') return false;
+    let copy;
+    try {
+      copy = fromJSON(text);
+    } catch (e) {
+      if (!(e instanceof ModelError)) report(e);
+      explain(WORDS.copy, e.code === 'newer-save' ? 'newer-save' : 'damaged');
+      return false;
+    }
+    if (!secured(WORDS.stay)) return false;
+    const { ok, problem, id: place } = ask(() => store.add(copy));
+    if (!ok) {
+      explain(WORDS.copy, problem);
+      return false;
+    }
+    change(model.copyHouse(copy, place));
+    return true;
+  }
+
   /** True when the house has the new name, stored or not. */
   function renameHouse(which, text) {
     dragCancel();
@@ -843,7 +866,7 @@ export function createSession({
     setPattern(id) { patternId = id; onChange(); },
     setPart(p) { part = p; onChange(); },
     enterWalk, exitWalk, look, walk, movePets, toggleTime, retrySave, targetRoom, reframe,
-    houses, newHouse, openHouse, renameHouse, removeHouse, bringBack,
+    houses, newHouse, openHouse, openCopy, renameHouse, removeHouse, bringBack,
     catchUp, flush,
     /** Screen rectangle of the selected thing while its buttons may show, else null. */
     selectionRect() {
