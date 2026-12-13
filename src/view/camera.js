@@ -7,6 +7,7 @@ export const SIN = Math.sin(TILT);
 export const COS = Math.cos(TILT);
 
 export const MAX_SCALE = 120; // pixels per cell
+export const EYE = 1.5; // how high the walker's eyes are
 const FRAME_SCALE = 64; // a single small room should not fill the screen
 const EMPTY = { x0: -6, z0: -6, x1: 6, z1: 6 };
 const WALL = 0.7; // room for the low walls, which stick up past the ground they stand on

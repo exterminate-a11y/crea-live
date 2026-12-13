@@ -13,14 +13,13 @@ import {
 import { itemKind, paint } from '../model/catalog.js';
 import { itemRect } from '../model/house.js';
 import { walls } from '../model/layout.js';
-import { clampCamera, COS, createBuildCamera, frame, pan, SIN, toCanvas, toGround, walkFov, zoom } from './camera.js';
+import { clampCamera, COS, createBuildCamera, EYE, frame, pan, SIN, toCanvas, toGround, walkFov, zoom } from './camera.js';
 import { finite, ViewError } from './errors.js';
 import { itemGeometry, paintedMaterial } from './items.js';
 import { DUSK, lightAt, lightsByRoom, SELF_LIT } from './night.js';
 import { BUILD_WALL_H, roomGeometry, roomMaterial, solidsOf } from './rooms.js';
 import { blobTexture, gridTexture } from './textures.js';
 
-const EYE = 1.5;
 const NEAR = 0.05; // the corners of the near plane stay within 0.1 of the eye, well short of a wall
 const GRASS = '#a6db88';
 const SKY = '#8fd3ff';
@@ -131,6 +130,7 @@ export function createHouseScene() {
   let selection = null;
   let dragged = null;
   let untouched = true; // the camera is where framing put it, so a new screen size may frame again
+  let framedRoom = null; // the id of the room that was framed, or null for the whole house
   const roomMeshes = new Map(); // room id -> { mesh, key }
 
   const rooms = () => house?.rooms ?? [];
@@ -155,9 +155,10 @@ export function createHouseScene() {
       if (old) {
         old.mesh.geometry.dispose();
         old.mesh.geometry = geometry;
+        old.mesh.material = roomMaterial(look);
         old.key = key;
       } else {
-        const mesh = new Mesh(geometry, roomMaterial());
+        const mesh = new Mesh(geometry, roomMaterial(look));
         mesh.name = `room ${room.id}`;
         mesh.renderOrder = ORDER.room;
         scene.add(mesh);
@@ -348,6 +349,16 @@ export function createHouseScene() {
   function frameHouse() {
     frame(cam, rooms());
     untouched = true;
+    framedRoom = null;
+  }
+
+  // Same margins and largest scale as the house.
+  function frameRoom(roomId) {
+    const room = find(rooms(), roomId);
+    if (!room) throw new ViewError('BAD_INPUT', `No room "${String(roomId)}" to frame`);
+    frame(cam, [room]);
+    untouched = true;
+    framedRoom = roomId;
   }
 
   function setHouse(next) {
@@ -478,13 +489,15 @@ export function createHouseScene() {
     if (!(width > 0 && height > 0) || (width === cam.width && height === cam.height)) return false;
     cam.width = width;
     cam.height = height;
-    if (untouched) frame(cam, rooms());
+    if (untouched && find(rooms(), framedRoom)) frameRoom(framedRoom);
+    else if (untouched) frameHouse();
     else clampCamera(cam, rooms());
     return true;
   }
 
   return {
-    scene, prepare, setHouse, setMode, setTime, setPets, setSelection, preview, setWalker, pick, frameHouse, setSize,
+    scene, prepare, setHouse, setMode, setTime, setPets, setSelection, preview, setWalker, pick, frameHouse, frameRoom, setSize,
+    buildScale: () => cam.scale, // pixels per cell
     toScreen: (x, z) => toCanvas(cam, finite(x, 'x'), finite(z, 'z')),
     panBy(dx, dy) {
       finite(dx, 'dx');

@@ -10,7 +10,8 @@ export function color(hex, brightness = 1) {
 }
 
 export function createMesher() {
-  const position = [], normal = [], shade = [], index = [], uv = [];
+  const lists = { position: [], normal: [], shade: [], index: [] }, uv = [];
+  const { position, normal, shade, index } = lists;
   const ab = new Vector3(), ac = new Vector3();
 
   // A flat convex polygon. `facing` is any vector on the side it should be seen from. `paint` is one
@@ -90,7 +91,7 @@ export function createMesher() {
     });
   }
 
-  function build() {
+  function build({ position, normal, shade, index } = lists) {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new Float32BufferAttribute(position, 3));
     geometry.setAttribute('normal', new Float32BufferAttribute(normal, 3));
@@ -102,5 +103,5 @@ export function createMesher() {
     return geometry;
   }
 
-  return { face, block, round, ball, profile, build };
+  return { lists, face, add, block, round, ball, profile, build };
 }

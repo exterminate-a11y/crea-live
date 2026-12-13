@@ -6,9 +6,9 @@
 //
 // Walls are cut into a grid of columns and rows. All pieces of a wall use the same cuts, also around
 // its doors, because pieces that share only part of an edge can let a thin line of background through.
-import { MeshLambertMaterial } from '../../vendor/three/three.module.js';
 import { WALL_T, WALL_H, DOOR_H } from '../model/layout.js';
 import { color, createMesher } from './mesh.js';
+import { createPaint } from './paint.js';
 import { patternStyle, patternTexture, PLAIN_UV } from './patterns.js';
 
 export const BUILD_WALL_H = 0.7;
@@ -22,11 +22,14 @@ const REPEAT = WALL_H / 4; // one row of wall pattern; a low wall shows one whol
 export const FRAME_W = 0.07; // door frames lie over the edge of the wall around them ...
 export const FRAME_T = 0.02; // ... and stand out this far from it
 
-let shared = null;
-// One material for all rooms, made on first use.
-export function roomMaterial() {
-  shared ??= new MeshLambertMaterial({ vertexColors: true, map: patternTexture() });
-  return shared;
+const plain = createPaint();
+let patterned = null;
+// Two materials for all rooms. Reading a texture takes time for every pixel of a room, so only
+// rooms with a pattern do. The texture is made on first use.
+export function roomMaterial({ wallPattern, floorPattern }) {
+  if (wallPattern === 'plain' && floorPattern === 'plain') return plain;
+  patterned ??= createPaint({ map: patternTexture() });
+  return patterned;
 }
 
 // `at(u, v, y)`: u runs along the wall, v from the room edge inwards.
@@ -100,7 +103,9 @@ export function roomGeometry({ w, d }, solids, look, mode, light = null) {
   const top = walk ? WALL_H + SINK : BUILD_WALL_H;
   // Darker towards the floor.
   const shade = (y) => color(look.wall, paper.gain * (y >= top ? 1 : round(0.86 + (0.14 * Math.max(y, 0)) / top)));
-  const rows = cuts(walk ? [SKIRT, REPEAT, REPEAT * 2, REPEAT * 3, DOOR_H, DOOR_H + FRAME_W, WALL_H, top] : [-SINK, top]);
+  // Plain paper in daylight has nothing to show between its ends.
+  const whole = paper.plain && !light;
+  const rows = cuts(walk ? [SKIRT, ...(whole ? [] : [REPEAT, REPEAT * 2, REPEAT * 3]), DOOR_H, DOOR_H + FRAME_W, WALL_H, top] : [-SINK, top]);
 
   for (const [name, side] of Object.entries(SIDES)) {
     const length = side.length(w, d), at = side.at(w, d), outward = side.inward.map((v) => -v), back = side.along.map((v) => -v);
@@ -113,7 +118,7 @@ export function roomGeometry({ w, d }, solids, look, mode, light = null) {
 
     // The painted side. The pattern is stretched a little so a whole number of repeats fits the wall.
     const inner = length - t * 2, repeats = Math.round(inner / REPEAT), wide = inner / repeats;
-    const columns = cuts([t, length - t, ...gaps.flat(), ...Array.from({ length: repeats }, (_, i) => t + i * wide)]);
+    const columns = cuts([t, length - t, ...gaps.flat(), ...(whole ? [] : Array.from({ length: repeats }, (_, i) => t + i * wide))]);
     for (const [a, b] of pairs(columns)) {
       const middle = (a + b) / 2, inDoor = gaps.some(([p, q]) => middle > p && middle < q);
       if (inDoor && !walk) continue;

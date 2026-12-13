@@ -1,7 +1,9 @@
 // Rounder shapes for furniture, added to a mesher from mesh.js. Everything still ends up in one geometry.
-import { BufferGeometry, CylinderGeometry, Euler, Float32BufferAttribute, Matrix4, Quaternion, ShapeUtils, SphereGeometry, Vector2, Vector3 } from '../../../vendor/three/three.module.js';
+import { CylinderGeometry, Euler, Matrix4, Quaternion, ShapeUtils, SphereGeometry, Vector2, Vector3 } from '../../../vendor/three/three.module.js';
 import { itemKind } from '../../model/catalog.js';
+import { EYE } from '../camera.js';
 import { color } from '../mesh.js';
+import { trim } from './trim.js';
 
 const TURN = Math.PI * 2;
 const UP = new Vector3(0, 1, 0);
@@ -52,29 +54,20 @@ function outline(hx, hz, sides, corner) {
 }
 
 export function withShapes(m) {
-  const position = [], normal = [], shade = [], index = [];
-
-  function add(geometry, matrix, hex) {
-    const base = position.length / 3, paint = color(hex);
-    geometry.applyMatrix4(matrix);
-    position.push(...geometry.attributes.position.array);
-    normal.push(...geometry.attributes.normal.array);
-    for (let i = 0; i < geometry.attributes.position.count; i++) shade.push(paint.r, paint.g, paint.b);
-    for (const i of geometry.index.array) index.push(base + i);
-  }
+  const { position, normal, shade, index } = m.lists;
 
   const turned = ({ tilt = 0, turn = 0, roll = 0 }) => new Quaternion().setFromEuler(new Euler(tilt, turn, roll, 'YXZ'));
 
   // An egg shape with its own half size in each direction. tilt, turn and roll rotate it around x, y and z.
   function blob(cx, cy, cz, rx, ry, rz, hex, { detail = [8, 6], ...angles } = {}) {
-    add(new SphereGeometry(1, ...detail), new Matrix4().compose(new Vector3(cx, cy, cz), turned(angles), new Vector3(rx, ry, rz)), hex);
+    m.add(new SphereGeometry(1, ...detail), new Matrix4().compose(new Vector3(cx, cy, cz), turned(angles), new Vector3(rx, ry, rz)), hex);
   }
 
   // A round bar between two points.
   function rod(from, to, r0, r1, hex, sides = 8, open = false) {
     const a = new Vector3(...from), b = new Vector3(...to), along = b.clone().sub(a), length = along.length();
     const turn = new Quaternion().setFromUnitVectors(UP, along.normalize());
-    add(new CylinderGeometry(r1, r0, length, sides, 1, open), new Matrix4().compose(a.add(b).multiplyScalar(0.5), turn, new Vector3(1, 1, 1)), hex);
+    m.add(new CylinderGeometry(r1, r0, length, sides, 1, open), new Matrix4().compose(a.add(b).multiplyScalar(0.5), turn, new Vector3(1, 1, 1)), hex);
   }
 
   // The same without its ends, for bars whose ends are out of sight.
@@ -189,18 +182,18 @@ export function withShapes(m) {
     m.face(outline(rx, rz, sides).map(([x, z]) => [cx + x, y, cz + z]), [0, 1, 0], color(hex));
   }
 
-  function build() {
-    const plain = m.build(), base = plain.attributes.position.count;
-    if (!position.length) return plain;
-    const geometry = new BufferGeometry();
-    for (const [name, more] of [['position', position], ['normal', normal], ['color', shade]]) {
-      geometry.setAttribute(name, new Float32BufferAttribute([...plain.attributes[name].array, ...more], 3));
-    }
-    geometry.setIndex([...plain.index.array, ...index.map((i) => base + i)]);
-    geometry.computeBoundingBox();
-    geometry.computeBoundingSphere();
-    return geometry;
-  }
+  // Parts without a dent, which hide whatever is inside them.
+  const parts = [];
+  const solid = (draw) => (...args) => {
+    const from = index.length;
+    draw(...args);
+    parts.push([from, index.length]);
+  };
 
-  return { ...m, blob, rod, pipe, leg, post, crate, panel, tile, shell, plate, slab, decal, sticker, disc, build };
+  const build = () => m.build(trim(m.lists, parts, EYE));
+
+  return {
+    ...m, pipe, leg, shell, plate, slab, decal, sticker, disc, build,
+    ...Object.fromEntries(Object.entries({ block: m.block, round: m.round, ball: m.ball, blob, rod, post, crate, panel, tile }).map(([name, draw]) => [name, solid(draw)])),
+  };
 }

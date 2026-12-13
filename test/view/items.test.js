@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { Box3 } from '../../vendor/three/three.module.js';
 import { ITEMS } from '../../src/model/catalog.js';
 import { COS, SIN } from '../../src/view/camera.js';
+import * as cook from '../../src/view/furniture/cook.js';
+import * as fun from '../../src/view/furniture/fun.js';
+import * as live from '../../src/view/furniture/live.js';
+import { withShapes } from '../../src/view/furniture/shapes.js';
+import * as sleep from '../../src/view/furniture/sleep.js';
+import * as wash from '../../src/view/furniture/wash.js';
 import { buildItem, itemGeometry, itemGlow } from '../../src/view/items.js';
+import { createMesher } from '../../src/view/mesh.js';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -11,8 +18,7 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 const unit = (a) => a.map((v) => v / Math.hypot(...a));
 
 // Each triangle with its corners, the colour of its first corner and the direction its winding faces.
-function triangles(kind) {
-  const { attributes: { position, normal, color }, index } = itemGeometry(kind);
+function triangles(kind, { attributes: { position, normal, color }, index } = itemGeometry(kind)) {
   const read = (attribute, i) => [attribute.getX(i), attribute.getY(i), attribute.getZ(i)];
   const list = [];
   for (let i = 0; i < index.count; i += 3) {
@@ -50,6 +56,9 @@ function sights({ w, d, h }) {
   return list;
 }
 
+const MODELS = Object.assign({}, ...[sleep, live, cook, wash, fun].map((file) => file.MODELS));
+const lighter = [], same = [];
+
 for (const item of ITEMS) {
   const { kind, w, d, h } = item;
 
@@ -70,7 +79,7 @@ for (const item of ITEMS) {
     }
     assert.ok(attributes.color.array.every((v) => v >= 0 && v <= 1));
     assert.ok(index.array.every((i) => i < attributes.position.count));
-    assert.ok(index.count / 3 <= 1200, `${index.count / 3} triangles`);
+    assert.ok(index.count / 3 <= 850, `${index.count / 3} triangles`);
   });
 
   test(`${kind} has every face turned outwards`, () => {
@@ -94,6 +103,19 @@ for (const item of ITEMS) {
       assert.ok(behind?.front && behind.far < 0.03, `a hole near ${at.map((v) => v.toFixed(3))}`);
     }
     assert.ok(seen > 100, `${seen} lines of sight met the model`);
+  });
+
+  test(`${kind} looks the same as with the faces that were left out`, () => {
+    const m = withShapes(createMesher());
+    MODELS[kind](m, w, d, h);
+    const whole = triangles(kind, createMesher().build(m.lists)), list = triangles(kind);
+    assert.ok(list.length <= whole.length);
+    (list.length < whole.length ? lighter : same).push(kind);
+    for (const [from, look] of sights(item)) {
+      const [a, b] = [whole, list].map((all) => hits(all, from, look).find((hit) => hit.front));
+      assert.equal(!a, !b);
+      if (a) assert.ok(Math.abs(a.far - b.far) < 1e-4 && a.paint.every((v, i) => Math.abs(v - b.paint[i]) < 1e-4));
+    }
   });
 
   test(`${kind} has no faces that flicker against each other`, () => {
@@ -125,6 +147,11 @@ for (const item of ITEMS) {
     assert.ok(near.length > 0, 'a bright part at the light');
   });
 }
+
+test('most furniture has faces to leave out', () => {
+  assert.equal(lighter.length + same.length, ITEMS.length);
+  assert.ok(lighter.length > ITEMS.length * 0.8, `not ${same.join()}`);
+});
 
 test('most furniture is light enough to draw many pieces at once', () => {
   const light = ITEMS.filter(({ kind }) => itemGeometry(kind).index.count / 3 <= 600);

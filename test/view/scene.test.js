@@ -154,6 +154,58 @@ test('turning the phone frames again, unless the player moved the camera', () =>
   close(after.z, before.z, 1e-9, 'middle z');
 });
 
+test('frameRoom shows a room the way frameHouse shows a house of just that room', () => {
+  for (const size of SIZES.slice(0, 5)) for (const room of house.rooms) {
+    const view = open(house, size), alone = open({ ...house, rooms: [room], items: [] }, size);
+    view.zoomBy(3, 0, 0);
+    view.panBy(200, 100);
+    view.frameRoom(room.id);
+    assert.equal(view.buildScale(), alone.buildScale());
+    for (const [x, z] of [[room.x, room.z], [room.x + room.w, room.z + room.d]]) {
+      const p = view.toScreen(x, z);
+      assert.deepEqual(p, alone.toScreen(x, z));
+      assert.ok(p.x > 0 && p.x < size[0] && p.y > 0 && p.y < size[1], size.join());
+    }
+  }
+});
+
+test('a new screen size frames the room again until the player moves the camera', () => {
+  const [room] = house.rooms, at = (view) => [view.buildScale(), view.toScreen(0, 0)];
+  const framed = (size, id, h = house) => { const view = open(h, size); if (id) view.frameRoom(id); else view.frameHouse(); return at(view); };
+  const view = open(house, [390, 844]);
+  view.panBy(50, 50); // moves made before do not matter
+  view.frameRoom(room.id);
+  for (const size of [[844, 390], [320, 480]]) {
+    view.setSize(...size);
+    assert.deepEqual(at(view), framed(size, room.id));
+  }
+  for (const move of [(v) => v.panBy(5, 5), (v) => v.zoomBy(1.1, 100, 100)]) {
+    const moved = open(house, [390, 844]);
+    moved.frameRoom(room.id);
+    move(moved);
+    const scale = moved.buildScale();
+    moved.setSize(844, 390);
+    assert.equal(moved.buildScale(), scale);
+    assert.notDeepEqual(at(moved), framed([844, 390], room.id));
+  }
+  view.frameHouse();
+  view.setSize(844, 390);
+  assert.deepEqual(at(view), framed([844, 390]), 'the house was framed last');
+  view.frameRoom(room.id);
+  const without = removeRoom(house, room.id);
+  view.setHouse(without);
+  view.setSize(320, 480);
+  assert.deepEqual(at(view), framed([320, 480], null, without), 'the room is gone');
+});
+
+test('buildScale is the width of a cell on the screen', () => {
+  const view = open();
+  for (const factor of [1, 2, 0.3, 100]) {
+    view.zoomBy(factor, 50, 60);
+    close(view.toScreen(1, 0).x - view.toScreen(0, 0).x, view.buildScale(), 1e-9, 'pixels');
+  }
+});
+
 // Remembers every geometry and instanced mesh seen in the scene and which of them were disposed.
 function watch(scene) {
   const seen = new Set(), gone = new Set();
@@ -227,7 +279,7 @@ test('10 rooms and 60 items stay under 100 draw calls', (t) => {
     const meshes = visibleMeshes(view.scene);
     t.diagnostic(`${mode} ${time}: ${meshes.length} draw calls, ${triangles(meshes)} triangles`);
     assert.ok(meshes.length <= 10 + ITEMS.length + 5, `${meshes.length} draw calls`);
-    assert.ok(triangles(meshes) < 150000, `${triangles(meshes)} triangles`);
+    assert.ok(triangles(meshes) < 50000, `${triangles(meshes)} triangles`);
   }
 });
 
@@ -323,6 +375,7 @@ test('bad input is an error with a code and leaves the view as it was', () => {
   for (const v of ['', 'fly', null, undefined, 0]) assert.throws(() => view.setMode(v), bad);
   for (const v of ['', 0, false, 'room']) { assert.throws(() => view.setSelection(v), bad); assert.throws(() => view.preview(v), bad); }
   for (const v of [{ x: 0, z: 0, ok: true }, { roomId: 'a', itemId: 'b', x: 0, z: 0, ok: true }, { roomId: 'a', x: 0, z: 0 }]) assert.throws(() => view.preview(v), bad);
+  for (const v of ['', 'gone', null, undefined, 0, NaN, {}, Symbol('r'), house.rooms[0]]) assert.throws(() => view.frameRoom(v), { name: 'ViewError', ...bad });
   assert.deepEqual(view.toScreen(1, 1), before);
 });
 

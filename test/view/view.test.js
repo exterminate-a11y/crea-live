@@ -25,7 +25,7 @@ function open(t, { width = 375, height = 600, left = 0, top = 0, ratio = 3 } = {
 
 test('has exactly the documented methods', (t) => {
   assert.deepEqual(Object.keys(open(t).view).sort(), [
-    'frameHouse', 'panBy', 'pick', 'preview', 'render', 'resize', 'setBusy', 'setHouse', 'setMode', 'setPets', 'setSelection', 'setTime', 'setWalker',
+    'buildScale', 'frameHouse', 'frameRoom', 'panBy', 'pick', 'preview', 'render', 'resize', 'setBusy', 'setHouse', 'setMode', 'setPets', 'setSelection', 'setTime', 'setWalker',
     'toScreen', 'zoomBy',
   ]);
 });
@@ -38,10 +38,10 @@ test('draws by itself once per frame, and only after a change', (t) => {
   expect(0, 'nothing changed');
   view.setHouse(house); view.setSelection({ roomId: house.rooms[0].id }); view.panBy(1, 1);
   expect(1, 'several changes, one frame');
-  view.setHouse(house); view.setMode('build'); view.preview(null); view.resize(); view.pick(5, 5); view.toScreen(1, 1); view.render();
+  view.setHouse(house); view.setMode('build'); view.preview(null); view.resize(); view.pick(5, 5); view.toScreen(1, 1); view.buildScale(); view.render();
   expect(0, 'calls that change nothing');
   for (const change of [
-    () => view.zoomBy(1.1, 5, 5), () => view.frameHouse(), () => view.setSelection(null),
+    () => view.zoomBy(1.1, 5, 5), () => view.frameHouse(), () => view.frameRoom(house.rooms[1].id), () => view.setSelection(null),
     () => view.preview({ roomId: house.rooms[0].id, x: 1, z: 1, ok: true }), () => view.preview(null),
     () => view.setMode('walk'), () => view.setWalker({ x: 1, z: 1, yaw: 0, pitch: 0 }), () => view.setTime('night'), () => view.setMode('build'),
   ]) { change(); expect(1, change.toString()); }
@@ -149,27 +149,41 @@ test('slow drawing makes the picture coarser step by step; a slow finger, hiccup
   assert.deepEqual(log.sizes.at(-1), [375, 600, false]);
 });
 
-test('while busy every frame is drawn, and a slow drag makes the picture coarser', (t) => {
-  const { view, log, frame, queue } = open(t);
-  let clock = 0, cost = 16;
+// Plays frames while busy: each number is how long a frame takes, in ms. The finger moves now and then.
+function play(t, { ratio = 3, document } = {}) {
+  let clock = 0;
   t.mock.method(performance, 'now', () => clock);
-  view.setHouse(house);
-  frame(); frame();
-  // Twenty frames go by for each time the finger moves.
-  const drag = (moves) => {
-    for (let i = 0; i < moves; i++) {
-      view.preview({ roomId: house.rooms[0].id, x: i, z: 0, ok: true });
-      for (let k = 0; k < 20; k++) { clock += cost; frame(); }
-    }
+  if (document) {
+    globalThis.document = document;
+    t.after(() => { delete globalThis.document; });
+  }
+  const it = open(t, { ratio });
+  it.view.setHouse(house);
+  it.frame(); it.frame();
+  const run = (took) => {
+    clock += took;
+    if (++run.count % 10 === 0) it.view.preview({ roomId: house.rooms[0].id, x: run.count, z: 0, ok: true });
+    it.frame();
   };
+  run.count = 0;
+  return {
+    ...it, frames: (list) => list.forEach(run), away: (ms) => { clock += ms; },
+    // How long steady frames take to make the picture coarser, in ms; Infinity after a minute.
+    wait(took) {
+      const start = clock, before = it.log.ratios.length;
+      while (clock - start < 60000) { run(took); if (it.log.ratios.length > before) return clock - start; }
+      return Infinity;
+    },
+  };
+}
+const steady = (took, ms) => Array.from({ length: Math.ceil(ms / took) }, () => took);
+
+test('while busy every frame is drawn, and none once it ends', (t) => {
+  const { view, log, frame, frames, queue } = play(t);
   let draws = log.draws;
   view.setBusy(true);
-  drag(20);
+  frames(steady(16, 6400));
   assert.equal(log.draws - draws, 400, 'one picture a frame');
-  assert.deepEqual(log.ratios, [2], 'a slow finger on a fast phone changes nothing');
-  cost = 90;
-  drag(3);
-  assert.deepEqual(log.ratios, [2, 1.5]);
   view.preview(null);
   view.setBusy(false);
   frame(); frame();
@@ -177,6 +191,89 @@ test('while busy every frame is drawn, and a slow drag makes the picture coarser
   for (let i = 0; i < 5; i++) frame();
   assert.equal(log.draws, draws, 'at rest again');
   assert.equal(queue.length, 0);
+});
+
+test('while busy, steady slow frames make the picture coarser within two seconds, one step at a time', (t) => {
+  for (const took of [41, 45, 60, 90, 150, 250, 400, 500]) {
+    const { view, log, frames, wait } = play(t);
+    view.setBusy(true);
+    assert.ok(wait(took) <= 2000 + took, `${took} ms`); // the first frame only starts the clock
+    assert.deepEqual(log.ratios, [2, 1.5]);
+    assert.ok(wait(took) <= 2000, `${took} ms, second step`);
+    assert.deepEqual(log.ratios, [2, 1.5, 1]);
+    frames(steady(took, 10000));
+    assert.deepEqual(log.ratios, [2, 1.5, 1], 'no further');
+  }
+});
+
+test('while busy, frames of a second and more count too, after four of them', (t) => {
+  for (const took of [700, 1001, 1500, 4000]) {
+    const { view, wait } = play(t);
+    view.setBusy(true);
+    assert.equal(wait(took), took * 4);
+  }
+});
+
+test('while busy, frames that turn slow are noticed within three seconds', (t) => {
+  for (const took of [50, 100, 300]) for (const quick of [100, 500, 900, 990, 5000]) {
+    const { view, log, frames, wait } = play(t);
+    view.setBusy(true);
+    frames(steady(16, quick));
+    assert.deepEqual(log.ratios, [2]);
+    assert.ok(wait(took) <= 3000, `${took} ms after ${quick} ms`);
+  }
+});
+
+test('while busy, quick frames, 30 a second and hiccups leave the picture alone', (t) => {
+  const between = (took, hiccup, every) => Array.from({ length: 600 }, (_, i) => (i % every === every - 1 ? hiccup : took));
+  for (const list of [
+    steady(8, 20000), steady(16, 20000), steady(1000 / 30, 20000), steady(40, 20000),
+    Array.from({ length: 600 }, (_, i) => [26, 41, 33, 33][i % 4]), // 30 a second, unevenly
+    ...[100, 700, 1500, 30000].flatMap((hiccup) => [between(16, hiccup, 7), between(33, hiccup, 7), [hiccup, ...steady(16, 5000)], [hiccup, ...steady(33, 5000)]]),
+    [16, 16, 2000, 2000, ...steady(16, 5000)], [2000, 16, 2000, ...steady(16, 5000)],
+  ]) {
+    const { view, log, frames } = play(t);
+    view.setBusy(true);
+    frames(list);
+    assert.deepEqual(log.ratios, [2], list.slice(0, 8).join());
+  }
+});
+
+test('a visit to another app during a drag starts the measuring again', (t) => {
+  for (const hidden of [300, 1200, 60000]) {
+    const document = Object.assign(new EventTarget(), { hidden: false });
+    const { view, log, frames, away } = play(t, { document });
+    const show = (on) => { document.hidden = !on; document.dispatchEvent(new Event('visibilitychange')); };
+    view.setBusy(true);
+    // A few slow frames on the way out and on the way back, again and again.
+    for (let i = 0; i < 6; i++) {
+      frames([16, 16, 200, 200]);
+      show(false);
+      away(hidden);
+      show(true);
+      frames([200, 200, 16, 16]);
+      frames(steady(16, 1500));
+    }
+    assert.deepEqual(log.ratios, [2], `${hidden} ms away`);
+    for (let i = 0; i < 10; i++) { frames([200, 200, 200]); show(false); away(hidden); show(true); }
+    assert.deepEqual(log.ratios, [2], 'never a whole second in one go');
+  }
+});
+
+test('short slow drags add up, and the time between them does not count', (t) => {
+  const { view, log, frames, frame, away } = play(t);
+  const drag = (list) => { view.setBusy(true); frames(list); view.setBusy(false); frame(); frame(); };
+  for (let i = 0; i < 20; i++) { drag(steady(16, 200)); away(5000); }
+  assert.deepEqual(log.ratios, [2]);
+  for (let i = 0; i < 6; i++) { drag([90, 90, 90, 90, 90]); away(5000); }
+  assert.deepEqual(log.ratios, [2, 1.5]);
+});
+
+test('a screen that is as coarse as it gets is left alone', (t) => {
+  const { view, log, wait } = play(t, { ratio: 1 });
+  view.setBusy(true);
+  assert.equal(wait(200), Infinity);
+  assert.deepEqual(log.ratios, [1]);
 });
 
 test('busy drawing stops while WebGL is lost and goes on afterwards', (t) => {

@@ -1,6 +1,6 @@
 // Joins the furniture models of all groups. Sizes come from the catalogue's w, d, h, so a model
 // keeps matching its collision box. Backs are at -z, fronts at +z.
-import { Group, Mesh, MeshLambertMaterial } from '../../vendor/three/three.module.js';
+import { Group, Mesh } from '../../vendor/three/three.module.js';
 import { itemKind } from '../model/catalog.js';
 import { ViewError } from './errors.js';
 import * as cook from './furniture/cook.js';
@@ -10,8 +10,9 @@ import { withShapes } from './furniture/shapes.js';
 import * as sleep from './furniture/sleep.js';
 import * as wash from './furniture/wash.js';
 import { createMesher } from './mesh.js';
+import { createPaint } from './paint.js';
 
-export const paintedMaterial = new MeshLambertMaterial({ vertexColors: true });
+export const paintedMaterial = createPaint();
 
 const FURNITURE = [sleep, live, cook, wash, fun];
 const MODELS = Object.assign({}, ...FURNITURE.map((file) => file.MODELS));

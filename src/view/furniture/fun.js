@@ -39,7 +39,7 @@ export const MODELS = {
     const a = w / 2, b = d / 2, rim = h * 0.74, water = h * 0.56, c = 0.55;
     const wall = ['#ff8a3d', '#ff8a3d', '#ffffff', '#ffffff'];
     m.shell(0, 0, [[a - 0.06, b - 0.06, 0], [a - 0.06, b - 0.06, rim - 0.08], [a, b, rim - 0.05], [a - 0.05, b - 0.05, rim + 0.02], [a - 0.17, b - 0.17, rim + 0.02], [a - 0.21, b - 0.21, rim - 0.02], [a - 0.22, b - 0.22, water]],
-      [wall, '#ffffff', '#fff3d0', '#fff3d0', '#fff3d0', '#2b9fd9'], { corner: c, sides: 24, cap: '#35bdf2' });
+      [wall, '#ffffff', '#fff3d0', '#fff3d0', '#fff3d0', '#2b9fd9'], { corner: c, sides: 20, cap: '#35bdf2' });
     // Light ripples on the water.
     const wave = (x, z, long) => m.decal([[-1, 0], [-0.5, -0.07], [0, -0.02], [0.5, -0.07], [1, 0], [0.5, -0.01], [0, 0.04], [-0.5, -0.01]].map(([u, v]) => [x + u * long, z + v]), water + 0.01, '#a5ecff');
     for (const [x, z, long] of [[-0.45, -0.5, 0.3], [0.1, -0.2, 0.26], [-0.1, 0.55, 0.3], [0.6, 0.4, 0.22], [-0.65, 0.15, 0.18]]) wave(x * a, z * b, long);
@@ -60,13 +60,13 @@ export const MODELS = {
   hottub(m, w, d, h) {
     const a = w / 2 - 0.02, b = d / 2 - 0.02, rim = h * 0.82, water = h * 0.68, wood = ['#b8743c', '#d08d50'];
     m.shell(0, 0, [[a * 0.95, b * 0.95, 0], [a * 0.95, b * 0.95, rim - 0.07], [a, b, rim - 0.05], [a - 0.04, b - 0.04, rim + 0.02], [a - 0.26, b - 0.26, rim + 0.02], [a - 0.29, b - 0.29, rim - 0.02], [a - 0.3, b - 0.3, water]],
-      [wood, '#8a5a34', '#f2c490', '#f2c490', '#e8b27a', '#25b5b0'], { sides: 24, cap: '#3fe0d8' });
-    m.shell(0, 0, [[a * 0.965, b * 0.965, h * 0.2], [a * 0.965, b * 0.965, h * 0.28]], ['#ffc83d'], { sides: 24 });
+      [wood, '#8a5a34', '#f2c490', '#f2c490', '#e8b27a', '#25b5b0'], { sides: 20, cap: '#3fe0d8' });
+    m.shell(0, 0, [[a * 0.965, b * 0.965, h * 0.2], [a * 0.965, b * 0.965, h * 0.28]], ['#ffc83d'], { sides: 20 });
     // Foam around the jets and lots of bubbles.
-    for (let i = 0; i < 4; i++) m.disc(Math.cos(i * 1.571 + 0.78) * a * 0.42, water + 0.01, Math.sin(i * 1.571 + 0.78) * b * 0.42, 0.22, 0.2, '#b5fff5', 10);
+    for (let i = 0; i < 4; i++) m.disc(Math.cos(i * 1.571 + 0.78) * a * 0.42, water + 0.01, Math.sin(i * 1.571 + 0.78) * b * 0.42, 0.22, 0.2, '#b5fff5', 8);
     for (let i = 0; i < 10; i++) {
       const t = i * 2.4, r = 0.12 + (i % 4) * 0.17, size = 0.06 + (i % 3) * 0.028;
-      m.blob(Math.cos(t) * r * a, water + size * 0.35, Math.sin(t) * r * b, size, size, size, i % 2 ? '#ffffff' : '#d8fffa', { detail: [7, 4] });
+      m.blob(Math.cos(t) * r * a, water + size * 0.35, Math.sin(t) * r * b, size, size, size, i % 2 ? '#ffffff' : '#d8fffa', { detail: [6, 4] });
     }
     // A step at the front, a folded towel and a rubber duck on the rim.
     m.crate(0, h * 0.14, d / 2 - 0.12, w * 0.34, h * 0.28, 0.24, '#f2c490', 0.03);
@@ -80,21 +80,21 @@ export const MODELS = {
   pooltable(m, w, d, h) {
     const a = w / 2, b = d / 2, felt = h * 0.86, edge = 0.15, wood = '#a35a2c';
     for (const x of [-1, 1]) for (const z of [-1, 1]) {
-      m.pipe([x * (a - 0.2), 0, z * (b - 0.2)], [x * (a - 0.2), h * 0.62, z * (b - 0.2)], 0.07, 0.11, '#8a4520', 10);
-      m.blob(x * (a - 0.2), h * 0.3, z * (b - 0.2), 0.12, 0.05, 0.12, '#ffc83d', { detail: [8, 3] });
+      m.pipe([x * (a - 0.2), 0, z * (b - 0.2)], [x * (a - 0.2), h * 0.62, z * (b - 0.2)], 0.07, 0.11, '#8a4520', 8);
+      m.blob(x * (a - 0.2), h * 0.3, z * (b - 0.2), 0.12, 0.05, 0.12, '#ffc83d', { detail: [7, 3] });
     }
     m.block(0, h * 0.67, 0, w - 0.14, h * 0.18, d - 0.14, '#8a4520', 0.03);
     m.shell(0, 0, [[a, b, h * 0.74], [a, b, h * 0.93], [a - 0.02, b - 0.02, h * 0.95], [a - edge, b - edge, h * 0.95], [a - edge - 0.03, b - edge - 0.03, felt]], [wood, '#c9773f', '#c9773f', '#1f8f52'], { corner: 0.13, sides: 16, cap: '#2fb86a' });
     for (const x of [-1, 0, 1]) for (const z of [-1, 1]) {
       const px = x * (a - edge - 0.01), pz = z * (b - edge - (x ? 0.01 : -0.01));
-      m.post(px, h * 0.93, pz, 0.105, 0.1, h * 0.028, '#ffc83d', 1, 10);
-      m.disc(px, h * 0.958 + 0.006, pz, 0.078, 0.078, '#241b33', 10);
+      m.post(px, h * 0.93, pz, 0.105, 0.1, h * 0.028, '#ffc83d', 1, 8);
+      m.disc(px, h * 0.958 + 0.006, pz, 0.078, 0.078, '#241b33', 8);
     }
     // Balls in a triangle, the white ball and a cue.
     const r = 0.052, hexes = ['#ffd84d', '#f2423f', '#3d7be0', '#ff8a3d', '#241b4b', '#a98bff'];
     let n = 0;
-    for (let i = 0; i < 3; i++) for (let j = 0; j <= i; j++) m.blob(a * 0.3 + i * r * 1.8, felt + r, (j - i / 2) * r * 2.1, r, r, r, hexes[n++], { detail: [7, 4] });
-    m.blob(-a * 0.2, felt + r, 0.03, r, r, r, '#ffffff', { detail: [7, 4] });
+    for (let i = 0; i < 3; i++) for (let j = 0; j <= i; j++) m.blob(a * 0.3 + i * r * 1.8, felt + r, (j - i / 2) * r * 2.1, r, r, r, hexes[n++], { detail: [6, 3] });
+    m.blob(-a * 0.2, felt + r, 0.03, r, r, r, '#ffffff', { detail: [6, 3] });
     m.rod([-a * 0.28, felt + r, 0.06], [-a * 0.9, h * 0.965, b * 0.45], 0.012, 0.018, '#ffe0a8', 6);
     m.rod([-a * 0.68, h * 0.94, b * 0.33], [-a * 0.94, h * 0.968, b * 0.475], 0.019, 0.022, '#7a5cff', 6);
   },
@@ -103,14 +103,14 @@ export const MODELS = {
     const a = w / 2, b = d / 2, red = '#f2423f', skin = '#fff8e8', gold = '#ffc83d';
     // The big drum lies on its side and shows a star to the front.
     const r = h * 0.3, kz = b - 0.06;
-    m.rod([0, r, kz - 0.44], [0, r, kz - 0.04], r * 0.96, r * 0.96, red, 16);
-    m.rod([0, r, kz - 0.06], [0, r, kz], r, r * 0.98, gold, 16);
-    m.sticker(Array.from({ length: 16 }, (_, i) => [Math.cos(i * 0.3927) * r * 0.86, r + Math.sin(i * 0.3927) * r * 0.86]), kz + 0.01, skin);
+    m.rod([0, r, kz - 0.44], [0, r, kz - 0.04], r * 0.96, r * 0.96, red, 14);
+    m.rod([0, r, kz - 0.06], [0, r, kz], r, r * 0.98, gold, 14);
+    m.sticker(Array.from({ length: 14 }, (_, i) => [Math.cos(i * 0.4488) * r * 0.86, r + Math.sin(i * 0.4488) * r * 0.86]), kz + 0.01, skin);
     m.sticker(star(0, r, r * 0.6, r * 0.27), kz + 0.02, '#4ec3e0');
     const drum = (x, z, y, size, tall, hex, legs) => {
-      m.pipe([x, y, z], [x, y + tall, z], size, size, hex, 14);
-      m.post(x, y + tall - 0.02, z, size * 1.06, size * 1.06, 0.045, gold, 1, 14);
-      m.disc(x, y + tall + 0.034, z, size * 0.92, size * 0.92, skin, 14);
+      m.pipe([x, y, z], [x, y + tall, z], size, size, hex, 12);
+      m.post(x, y + tall - 0.02, z, size * 1.06, size * 1.06, 0.045, gold, 1, 12);
+      m.disc(x, y + tall + 0.034, z, size * 0.92, size * 0.92, skin, 12);
       if (legs) for (const t of [0.5, 2.6, 4.7]) m.leg([x + Math.cos(t) * size * 0.85, 0, z + Math.sin(t) * size * 0.85], [x + Math.cos(t) * size * 0.8, y + 0.04, z + Math.sin(t) * size * 0.8], 0.02, 0.02, '#8d93b5', 4);
     };
     drum(-0.19, b * 0.46, r * 2 - 0.01, 0.155, h * 0.17, '#3d9be0');
@@ -120,7 +120,7 @@ export const MODELS = {
     // Cymbals on tall stands.
     for (const [x, z, y, lean] of [[-a + 0.23, b * 0.46, 0.9, 0.16], [a - 0.23, b * 0.5, 0.97, -0.16]]) {
       m.pipe([x, 0, z], [x, h * y, z], 0.018, 0.018, '#8d93b5', 5);
-      m.rod([x - Math.sin(lean) * 0.02, h * y - 0.035, z], [x + Math.sin(lean) * 0.02, h * y, z], 0.225, 0.05, '#ffd65c', 14);
+      m.rod([x - Math.sin(lean) * 0.02, h * y - 0.035, z], [x + Math.sin(lean) * 0.02, h * y, z], 0.225, 0.05, '#ffd65c', 12);
       m.blob(x, h * y, z, 0.035, 0.025, 0.035, '#e09a1c', { detail: [6, 3] });
     }
     // Stool for the drummer at the back, sticks on the small drum.
@@ -164,46 +164,46 @@ export const MODELS = {
   dog(m, w, d, h) {
     const fur = '#d99a5b', cream = '#fff0d8', dark = '#8a5230', ink = '#2c2030';
     for (const x of [-1, 1]) for (const z of [-0.33, 0.1]) {
-      m.pipe([x * w * 0.17, h * 0.03, d * z], [x * w * 0.12, h * 0.38, d * z * 0.78], w * 0.085, w * 0.08, fur, 8);
-      m.blob(x * w * 0.17, h * 0.06, d * (z + 0.03), w * 0.1, h * 0.06, d * 0.12, cream, { detail: [7, 4] });
+      m.pipe([x * w * 0.17, h * 0.03, d * z], [x * w * 0.12, h * 0.38, d * z * 0.78], w * 0.085, w * 0.08, fur, 6);
+      m.blob(x * w * 0.17, h * 0.06, d * (z + 0.03), w * 0.1, h * 0.06, d * 0.12, cream, { detail: [6, 4] });
     }
     m.blob(0, h * 0.4, -d * 0.12, w * 0.28, h * 0.19, d * 0.34, fur, { detail: [10, 6] });
     m.blob(0, h * 0.36, d * 0.07, w * 0.19, h * 0.15, d * 0.17, cream, { detail: [7, 5] });
-    m.blob(w * 0.08, h * 0.49, -d * 0.22, w * 0.18, h * 0.11, d * 0.17, dark, { detail: [8, 4] });
+    m.blob(w * 0.08, h * 0.49, -d * 0.22, w * 0.18, h * 0.11, d * 0.17, dark, { detail: [7, 4] });
     m.pipe([0, h * 0.46, -d * 0.39], [0, h * 0.72, -d * 0.45], w * 0.06, w * 0.04, fur, 7);
     m.blob(0, h * 0.73, -d * 0.45, w * 0.05, h * 0.05, d * 0.05, cream, { detail: [6, 4] });
     m.post(0, h * 0.47, d * 0.1, w * 0.23, w * 0.21, h * 0.08, '#f2423f', 1, 12);
     m.blob(0, h * 0.47, d * 0.3, w * 0.05, h * 0.045, d * 0.03, '#ffd84d', { detail: [5, 3] });
-    m.blob(0, h * 0.74, d * 0.12, w * 0.31, h * 0.235, d * 0.25, fur, { detail: [11, 7] });
-    m.blob(0, h * 0.66, d * 0.33, w * 0.17, h * 0.11, d * 0.15, cream, { detail: [8, 5] });
+    m.blob(0, h * 0.74, d * 0.12, w * 0.31, h * 0.235, d * 0.25, fur, { detail: [10, 6] });
+    m.blob(0, h * 0.66, d * 0.33, w * 0.17, h * 0.11, d * 0.15, cream, { detail: [8, 4] });
     m.blob(0, h * 0.73, d * 0.45, w * 0.07, h * 0.045, d * 0.045, ink, { detail: [6, 4] });
     m.blob(0, h * 0.56, d * 0.4, w * 0.05, h * 0.05, d * 0.035, '#ff7b95', { detail: [5, 3] });
     for (const x of [-1, 1]) {
-      m.blob(x * w * 0.36, h * 0.72, d * 0.08, w * 0.09, h * 0.2, d * 0.14, dark, { roll: x * 0.18, detail: [8, 5] });
-      m.blob(x * w * 0.14, h * 0.8, d * 0.33, w * 0.045, h * 0.05, d * 0.035, ink, { detail: [6, 4] });
+      m.blob(x * w * 0.36, h * 0.72, d * 0.08, w * 0.09, h * 0.2, d * 0.14, dark, { roll: x * 0.18, detail: [7, 4] });
+      m.blob(x * w * 0.14, h * 0.8, d * 0.33, w * 0.045, h * 0.05, d * 0.035, ink, { detail: [6, 3] });
     }
   },
 
   cat(m, w, d, h) {
     const fur = '#8f9bb8', light = '#f4f6ff', stripe = '#5c6688', ink = '#2c2030';
     for (const x of [-1, 1]) for (const z of [-0.3, 0.1]) {
-      m.pipe([x * w * 0.14, h * 0.03, d * z], [x * w * 0.09, h * 0.4, d * z * 0.78], w * 0.065, w * 0.065, fur, 8);
-      m.blob(x * w * 0.14, h * 0.055, d * (z + 0.025), w * 0.08, h * 0.055, d * 0.1, light, { detail: [7, 4] });
+      m.pipe([x * w * 0.14, h * 0.03, d * z], [x * w * 0.09, h * 0.4, d * z * 0.78], w * 0.065, w * 0.065, fur, 6);
+      m.blob(x * w * 0.14, h * 0.055, d * (z + 0.025), w * 0.08, h * 0.055, d * 0.1, light, { detail: [6, 4] });
     }
     m.blob(0, h * 0.4, -d * 0.1, w * 0.22, h * 0.18, d * 0.32, fur, { detail: [10, 6] });
     // Stripes over the back, and a long tail that curls up.
-    for (const [z, s] of [[-0.28, 0.82], [-0.14, 0.98], [0, 0.94]]) m.blob(0, h * 0.42, d * z, w * 0.228 * s, h * 0.185 * s, d * 0.035, stripe, { detail: [10, 3] });
+    for (const [z, s] of [[-0.28, 0.82], [-0.14, 0.98], [0, 0.94]]) m.blob(0, h * 0.42, d * z, w * 0.228 * s, h * 0.185 * s, d * 0.035, stripe, { detail: [8, 3] });
     const tail = [[0, 0.46, -0.38], [0.04, 0.6, -0.44], [0.14, 0.76, -0.44], [0.26, 0.86, -0.4], [0.4, 0.82, -0.34]];
     for (let i = 0; i + 1 < tail.length; i++) {
       const [p, q] = [tail[i], tail[i + 1]].map(([x, y, z]) => [x * w, y * h, z * d]);
-      m.rod(p, q, w * 0.052, w * 0.05, i % 2 ? stripe : fur, 7);
+      m.rod(p, q, w * 0.052, w * 0.05, i % 2 ? stripe : fur, 6);
     }
     m.blob(w * 0.42, h * 0.81, -d * 0.33, w * 0.06, h * 0.06, d * 0.06, light, { detail: [6, 4] });
-    m.blob(0, h * 0.68, d * 0.18, w * 0.38, h * 0.23, d * 0.23, fur, { detail: [11, 7] });
+    m.blob(0, h * 0.68, d * 0.18, w * 0.38, h * 0.23, d * 0.23, fur, { detail: [10, 6] });
     for (const x of [-1, 1]) {
       m.plate([[0.1, 0.8], [0.36, 0.74], [0.33, 0.995]].map(([u, v]) => [x * u * w, v * h]), d * 0.1, d * 0.2, fur);
       m.sticker([[0.17, 0.83], [0.32, 0.79], [0.305, 0.94]].map(([u, v]) => [x * u * w, v * h]), d * 0.2 + 0.006, '#ff9ec0');
-      m.blob(x * w * 0.17, h * 0.71, d * 0.375, w * 0.06, h * 0.07, d * 0.035, '#ffe14d', { detail: [7, 4] });
+      m.blob(x * w * 0.17, h * 0.71, d * 0.375, w * 0.06, h * 0.07, d * 0.035, '#ffe14d', { detail: [7, 3] });
       m.blob(x * w * 0.17, h * 0.71, d * 0.4, w * 0.026, h * 0.055, d * 0.022, ink, { detail: [5, 3] });
       m.blob(x * w * 0.05, h * 0.575, d * 0.39, w * 0.07, h * 0.05, d * 0.05, light, { detail: [6, 4] });
     }

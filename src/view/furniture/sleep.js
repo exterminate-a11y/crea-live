@@ -143,21 +143,21 @@ export const MODELS = {
 
   teddy(m, w, d, h) {
     const fur = '#f6bd74', light = '#fff3d6', dark = '#4a2c1c';
-    m.blob(0, h * 0.27, -d * 0.12, w * 0.3, h * 0.27, d * 0.3, fur, { detail: [9, 6] });
-    m.blob(0, h * 0.25, d * 0.03, w * 0.2, h * 0.19, d * 0.2, light, { detail: [8, 5] });
-    m.blob(0, h * 0.69, -d * 0.06, w * 0.33, h * 0.25, d * 0.29, fur, { detail: [10, 7] });
+    m.blob(0, h * 0.27, -d * 0.12, w * 0.3, h * 0.27, d * 0.3, fur, { detail: [9, 5] });
+    m.blob(0, h * 0.25, d * 0.03, w * 0.2, h * 0.19, d * 0.2, light, { detail: [8, 4] });
+    m.blob(0, h * 0.69, -d * 0.06, w * 0.33, h * 0.25, d * 0.29, fur, { detail: [10, 6] });
     for (const x of [-1, 1]) {
       m.blob(x * w * 0.27, h * 0.89, -d * 0.1, w * 0.13, h * 0.11, d * 0.09, fur, { detail: [6, 4] });
       m.blob(x * w * 0.27, h * 0.885, -d * 0.04, w * 0.08, h * 0.07, d * 0.06, light, { detail: [5, 3] });
-      m.blob(x * w * 0.13, h * 0.74, d * 0.2, w * 0.04, h * 0.04, d * 0.03, dark, { detail: [7, 5] });
-      m.blob(x * w * 0.35, h * 0.36, d * 0.06, w * 0.11, h * 0.1, d * 0.22, fur, { tilt: 0.5, detail: [6, 5] });
-      m.blob(x * w * 0.26, h * 0.12, d * 0.24, w * 0.13, h * 0.12, d * 0.2, fur, { detail: [7, 5] });
+      m.blob(x * w * 0.13, h * 0.74, d * 0.2, w * 0.04, h * 0.04, d * 0.03, dark, { detail: [6, 3] });
+      m.blob(x * w * 0.35, h * 0.36, d * 0.06, w * 0.11, h * 0.1, d * 0.22, fur, { tilt: 0.5, detail: [6, 4] });
+      m.blob(x * w * 0.26, h * 0.12, d * 0.24, w * 0.13, h * 0.12, d * 0.2, fur, { detail: [7, 4] });
       m.blob(x * w * 0.26, h * 0.13, d * 0.42, w * 0.085, h * 0.08, d * 0.06, '#ffc98f', { detail: [6, 3] });
       m.blob(x * w * 0.11, h * 0.46, d * 0.17, w * 0.11, h * 0.065, d * 0.06, '#ff4f6d', { roll: x * 0.35, detail: [6, 3] });
     }
-    m.blob(0, h * 0.63, d * 0.2, w * 0.15, h * 0.1, d * 0.12, light, { detail: [7, 5] });
-    m.blob(0, h * 0.68, d * 0.3, w * 0.055, h * 0.035, d * 0.04, dark, { detail: [6, 4] });
-    m.blob(0, h * 0.46, d * 0.21, w * 0.045, h * 0.045, d * 0.05, '#ffd84d', { detail: [6, 4] });
+    m.blob(0, h * 0.63, d * 0.2, w * 0.15, h * 0.1, d * 0.12, light, { detail: [7, 4] });
+    m.blob(0, h * 0.68, d * 0.3, w * 0.055, h * 0.035, d * 0.04, dark, { detail: [6, 3] });
+    m.blob(0, h * 0.46, d * 0.21, w * 0.045, h * 0.045, d * 0.05, '#ffd84d', { detail: [5, 3] });
   },
 };
 
