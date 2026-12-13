@@ -168,7 +168,8 @@ export function moveRoom(house, id, x, z) {
 /**
  * Gives a room new edges; values that are not given stay. Edges are rounded to cells, sizes are kept
  * from 3 to 12, and an edge dragged into another room stops at it. Furniture stays where it stands
- * when there is space, and the house is returned unchanged when the furniture cannot fit.
+ * when there is space (see settle for crowded rooms), and the house is returned unchanged when no way
+ * to fit the furniture is found.
  */
 export function resizeRoom(house, id, size) {
   const base = asHouse(house);
@@ -464,8 +465,11 @@ function nearestSpot(room, kind, rot, target, blocked, within = Infinity) {
 
 /**
  * Makes items legal again after rooms changed. Items that are fine stay; the others go to the nearest
- * free spot in their room. When the only space left is in front of a doorway an item stands there
- * (walkers pass through it). Returns null when the items of some room do not fit in it.
+ * free spot in their room, one by one. When the only space left is in front of a doorway an item stands
+ * there (walkers pass through it). When the others do not fit that way, all items of the layer are put
+ * down again, and when that fails too, they stay where they are if they are inside the walls. Not every
+ * arrangement is tried, so in a crowded room an item can move, or stay in a doorway, without need.
+ * Returns null when no way to fit the items of some room in it is found.
  */
 function settle(rooms, items) {
   const doors = findDoors(rooms);
