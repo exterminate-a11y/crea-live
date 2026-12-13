@@ -269,11 +269,30 @@ test('patterns add no meshes', () => {
 });
 
 test('a finger just beside a thing on a rug means that thing, and further away the rug', () => {
-  const rug = put(bare, 'dance', bare.rooms[0], 3, 3), top = put(rug.house, 'armchair', bare.rooms[0], 3, 3);
-  const view = open(top.house, 'build');
-  const r = itemRect(top.house, top.house.items.find((i) => i.id === top.id));
-  const slack = Math.min(14 / view.buildScale(), 0.45);
-  const at = (x) => { const p = view.toScreen(x, (r.z0 + r.z1) / 2); return view.pick(p.x, p.y).itemId; };
-  assert.equal(at(r.x1 + slack * 0.4), top.id);
-  assert.equal(at(r.x1 + slack * 0.6), rug.id);
+  for (const kind of ['armchair', 'lamp', 'cat']) {
+    const rug = put(bare, 'dance', bare.rooms[0], 3, 3), top = put(rug.house, kind, bare.rooms[0], 3, 3);
+    const view = open(top.house, 'build');
+    const r = itemRect(top.house, top.house.items.find((i) => i.id === top.id));
+    const slack = Math.min(14 / view.buildScale(), 0.45);
+    const at = (x, z) => { const p = view.toScreen(x, z); return view.pick(p.x, p.y).itemId; };
+    const [x, z] = [(r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2];
+    for (const [part, id] of [[0.4, top.id], [0.6, rug.id]]) {
+      assert.equal(at(r.x1 + slack * part, z), id, `${kind}, right`);
+      assert.equal(at(r.x0 - slack * part, z), id, `${kind}, left`);
+      assert.equal(at(x, r.z1 + slack * part), id, `${kind}, in front`);
+    }
+  }
+});
+
+test('where a tall thing hides part of another one, a tap takes the one in front', () => {
+  for (const order of [['shower', 'table'], ['table', 'shower']]) {
+    let house = bare;
+    const ids = {};
+    for (const kind of order) ({ house, id: ids[kind] } = put(house, kind, bare.rooms[0], 3, kind === 'shower' ? 4 : 2));
+    const view = open(house, 'build');
+    const [front, behind] = ['shower', 'table'].map((kind) => itemRect(house, house.items.find((i) => i.id === ids[kind])));
+    assert.ok(behind.z1 <= front.z0);
+    const p = view.toScreen((front.x0 + front.x1) / 2, behind.z1 - 0.1);
+    assert.equal(view.pick(p.x, p.y).itemId, ids.shower, `${order[0]} first`);
+  }
 });

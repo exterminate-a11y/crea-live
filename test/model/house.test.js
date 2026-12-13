@@ -664,9 +664,13 @@ test('addRoom without `near` makes a compact house and keeps new doorways out of
     const [x, z] = door.axis === 'x' ? [door.x, door.z === 0 ? 0.5 : d - 0.5] : [door.x === 0 ? 0.5 : w - 0.5, door.z];
     const added = h.addRoom(plan([[0, 0, w, d]], [['lamp', 1, x, z]]), type).house;
     assert.ok(!inDoorway(added, { id: 'i101', kind: 'lamp', roomId: 'r1', x, z, rot: 0 }), `${type} beside ${w} by ${d}`);
-    const rug = h.addItem(plan([[0, 0, w, d]]), 'rug', 'r1', door.x, door.z).house;
-    const withRug = h.addRoom(rug, type).house;
-    assert.deepEqual([withRug.rooms[1].x, withRug.rooms[1].z], [bare.rooms[1].x, bare.rooms[1].z]);
+    for (const flat of ['rug', 'roundrug', 'dance']) {
+      const rug = h.addItem(plan([[0, 0, w, d]]), flat, 'r1', door.x, door.z).house;
+      const withRug = h.addRoom(rug, type).house;
+      assert.deepEqual([withRug.rooms[1].x, withRug.rooms[1].z], [bare.rooms[1].x, bare.rooms[1].z]);
+      assert.ok(inDoorway(withRug, withRug.items[0]), `${flat} reaches the doorway`);
+      assert.deepEqual(withRug.items, rug.items, `${flat} stays`);
+    }
   }
 });
 
@@ -674,8 +678,38 @@ test('of equally compact spots addRoom takes the one closest to `near`, and stay
   const tall = plan([[0, 0, 6, 12], [0, 12, 6, 12], [6, 0, 6, 6]]);
   const { house } = h.addRoom(tall, 'bedroom', 'r2');
   assert.deepEqual([house.rooms.at(-1).x, house.rooms.at(-1).z], [6, 15]);
+  const wide = plan([[0, 0, 12, 6], [12, 0, 12, 6], [0, 6, 6, 6]]);
+  const below = h.addRoom(wide, 'bedroom', 'r2').house.rooms.at(-1);
+  assert.deepEqual([below.x, below.z], [15, 6]);
   const ring = plan([[0, 0, 3, 3], [-3, -3, 9, 3], [-3, 3, 9, 3], [-3, 0, 3, 3], [3, 0, 3, 3], [6, -3, 12, 9]]);
   assert.equal(sizeOf(h.addRoom(ring, 'bedroom', 'r1').house)[0], 21);
+});
+
+test('turning a rug that lies in a doorway leaves it there', () => {
+  for (const kind of ['roundrug', 'dance']) {
+    const house = plan([[0, 0, 6, 6], [6, 0, 6, 6]], [[kind, 1, 4.5, 3]]);
+    const [rug] = house.items;
+    assert.ok(inDoorway(house, rug));
+    assert.deepEqual(h.rotateItem(house, rug.id).items, [{ ...rug, rot: 1 }]);
+  }
+});
+
+test('a resize that makes a doorway leaves a rug in the resized room there, and moves a lamp out of it', () => {
+  const rooms = [[0, 0, 5, 3], [5, 2, 5, 5]];
+  const rug = plan(rooms, [['roundrug', 1, 4, 2]]);
+  const withRug = h.resizeRoom(rug, 'r1', { d: 4 });
+  assert.equal(doors(rug).length, 0);
+  assert.equal(doors(withRug).length, 1);
+  assert.ok(inDoorway(withRug, withRug.items[0]));
+  assert.deepEqual(withRug.items, rug.items);
+  // A lamp on each side of the wall, where the doorway comes.
+  const lamps = plan(rooms, [['lamp', 1, 4.5, 2.5], ['lamp', 2, 0.5, 1]]);
+  const withLamps = h.resizeRoom(lamps, 'r1', { d: 4 });
+  assert.equal(doors(withLamps).length, 1);
+  for (const [i, lamp] of withLamps.items.entries()) {
+    assert.ok(inDoorway(withLamps, { ...lamp, x: lamps.items[i].x, z: lamps.items[i].z }), 'it was in the way');
+    assert.ok(!inDoorway(withLamps, lamp), 'and is not any more');
+  }
 });
 
 test('resizing a room up to another one leaves rugs in the new doorway', () => {
