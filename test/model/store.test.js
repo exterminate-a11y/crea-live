@@ -368,6 +368,228 @@ test('blocked storage gives a problem from every method', () => {
   for (const storage of [blocked, ignoring, { ...ignoring, length: undefined }]) assert.deepEqual(createStore(storage).save(a), { ok: false, problem });
 });
 
+// ---- Several stores ----
+
+const entry = (storage, id) => storage.data.get(keyOf(id));
+/** Puts another text in the place of a save, as something else than the store would. */
+const spoil = (storage, id, save) => storage.data.set(keyOf(id), entry(storage, id).replace(/^(\d+ \d+ )[^]*$/, (_, front) => front + save));
+/** Two stores that have both read the house a, with b beside it. */
+function two() {
+  const storage = filled(b, a);
+  const stores = [createStore(storage), createStore(storage)];
+  for (const store of stores) assert.deepEqual(store.load().house, a);
+  return [storage, ...stores];
+}
+
+test('a store only writes over the version it read or wrote last', () => {
+  const [storage, one, other] = two();
+  assert.deepEqual(other.save(changed(a)), OK);
+  assert.deepEqual(one.save(changed(a, 'Mine')), { ok: false, problem: 'changed' });
+  assert.deepEqual(createStore(storage).save(changed(a, 'Mine')), { ok: false, problem: 'changed' }, 'it has read nothing');
+  one.list();
+  one.news(a);
+  assert.deepEqual(one.save(changed(a, 'Mine')), { ok: false, problem: 'changed' }, 'looking is not reading');
+  assert.deepEqual(one.save(changed(a)), OK, 'the same house');
+  assert.deepEqual(one.save(changed(a, 'Mine')), OK);
+  one.open('b');
+  assert.deepEqual(one.save(changed(a)), { ok: false, problem: 'changed' }, 'it has gone on to another house');
+  assert.deepEqual(houses(storage), [b, changed(a, 'Mine')]);
+
+  for (const [save, problem] of [['{oops', 'damaged'], [newer, 'newer-save']]) {
+    const [second, store] = two();
+    spoil(second, 'a', save);
+    const before = entry(second, 'a');
+    assert.deepEqual(store.save(changed(a)), { ok: false, problem });
+    assert.equal(entry(second, 'a'), before);
+  }
+  const [third, store, remover] = two();
+  remover.remove('a');
+  for (const next of [a, changed(a)]) assert.deepEqual(store.save(next), { ok: false, problem: 'removed' });
+  third.data.delete(keyOf('a'));
+  assert.deepEqual(store.save(a), { ok: false, problem: 'missing' });
+  assert.deepEqual(ids(third), ['b']);
+});
+
+test('a save that failed but is there all the same does not stand in the way of the next one', () => {
+  for (const blind of [false, true]) { // whether nothing can be read for a while after it
+    const [storage, one] = two();
+    const { getItem, setItem } = storage;
+    const fails = (next) => {
+      storage.setItem = (key, text) => {
+        setItem(key, text);
+        if (blind) storage.getItem = () => { throw new Error('late'); };
+        throw new Error('late');
+      };
+      assert.deepEqual(one.save(next), { ok: false, problem: 'unavailable' });
+      Object.assign(storage, { getItem, setItem });
+      assert.deepEqual(houses(storage), [b, next]);
+    };
+    fails(changed(a));
+    assert.deepEqual(one.save(changed(a, 'Further')), OK);
+    fails(changed(a));
+    assert.equal(one.news(changed(a, 'Further')), null);
+  }
+});
+
+test('a save that failed and is not there gives no right to write over the same version from another tab', () => {
+  const [storage, one, other] = two();
+  const { setItem } = storage;
+  storage.setItem = () => { throw new Error('no'); };
+  assert.equal(one.save(changed(a)).problem, 'unavailable');
+  storage.setItem = setItem;
+  assert.deepEqual(edit(other, changed(a)), OK);
+  assert.deepEqual(one.save(changed(a, 'Mine')), { ok: false, problem: 'changed' });
+});
+
+test('a version that this store wrote long ago is not its last one', () => {
+  const [, one, other] = two();
+  one.save(changed(a));
+  other.open('a');
+  other.save(changed(a, 'Other'));
+  one.open('a');
+  other.save(changed(a));
+  assert.deepEqual(one.save(changed(a, 'Mine')), { ok: false, problem: 'changed' });
+  assert.equal(one.news(changed(a, 'Other')).house.name, 'Changed');
+});
+
+test('news tells what there is instead of the version this store knows, and changes nothing', () => {
+  const [storage, one, other] = two();
+  assert.equal(one.news(a), null);
+  assert.equal(one.news(changed(a)), null, 'a change that was not saved is no news');
+  assert.equal(one.news(c), null, 'a house that was never stored');
+  other.open('b');
+  other.save(changed(b));
+  other.save(d);
+  assert.equal(one.news(a), null, 'other houses');
+
+  const cases = {
+    'a later version': [() => edit(other, changed(a)), { house: changed(a), problem: null }, false, true],
+    'a newer app': [() => spoil(storage, 'a', newer), { house: null, problem: 'newer-save' }, false, true],
+    damaged: [() => spoil(storage, 'a', '{oops'), { house: null, problem: 'damaged' }, true, true],
+    missing: [() => storage.data.delete(keyOf('a')), { house: null, problem: 'missing' }, true, true],
+    'stored again after it was missing': [() => {
+      storage.data.delete(keyOf('a'));
+      createStore(storage).save(changed(a));
+    }, { house: changed(a), problem: null }, true, true],
+    removed: [() => other.remove('a'), { house: null, problem: 'removed' }, false, true],
+    'removed for good': [() => { other.remove('a'); other.remove('b'); }, { house: null, problem: 'removed' }, false, true],
+  };
+  const start = [...storage.data];
+  for (const [name, [act, found, mine, mineWhenChanged]] of Object.entries(cases)) {
+    act();
+    const before = [...storage.data];
+    assert.deepEqual(one.news(a), { ...found, mine }, name);
+    assert.deepEqual(one.news(changed(a, 'Mine')), { ...found, mine: mineWhenChanged }, name);
+    assert.deepEqual([...storage.data], before, name);
+    storage.data.clear();
+    for (const [key, text] of start) storage.data.set(key, text);
+  }
+  edit(other, changed(a));
+  other.remove('a');
+  assert.equal(one.news(changed(a)).mine, false, 'the very house that can be brought back');
+});
+
+test('when the storage cannot be read, a house that was stored could be in no other place', () => {
+  const storage = filled(a);
+  const store = createStore(storage);
+  store.load();
+  storage.getItem = () => { throw new Error('no'); };
+  assert.deepEqual(store.news(a), { house: null, problem: 'unavailable', mine: true });
+  assert.deepEqual(store.news(b), { house: null, problem: 'unavailable', mine: false });
+});
+
+test('a house whose place is taken gets one of its own, once', () => {
+  const [storage, one, other] = two();
+  edit(other, changed(a));
+  const mine = changed(a, 'Mine');
+  const before = [...storage.data];
+  const { id, ...result } = one.setAside(mine);
+  assert.deepEqual(result, OK);
+  assert.notEqual(id, 'a');
+  assert.deepEqual(houses(storage), [b, changed(a), { ...mine, id }], 'after the others');
+  for (const [key, text] of before) if (key !== 'crea-live.open') assert.equal(storage.data.get(key), text);
+  assert.deepEqual(createStore(storage).load().house.id, id);
+  assert.deepEqual(one.save({ ...mine, id, name: 'Further' }), OK, 'it is the one this store goes on with');
+  assert.deepEqual(one.save({ ...mine, id }), OK);
+
+  // The same house, though the fields are in another order and the next number is another one.
+  const turned = (part) => Object.fromEntries(Object.entries(part).reverse());
+  const same = { ...mine, rooms: mine.rooms.map(turned), items: mine.items.map(turned), nextId: mine.nextId + 5 };
+  assert.deepEqual(other.setAside(same), { ...OK, id });
+  assert.equal(ids(storage).length, 3);
+
+  // Its own place is free: there it stays.
+  storage.data.delete(keyOf('b'));
+  assert.deepEqual(other.setAside(b), { ...OK, id: 'b' });
+  storage.data.delete(keyOf('b'));
+  assert.deepEqual(other.setAside(changed(a)), { ...OK, id: 'a' });
+});
+
+test('the removed house is not set aside, because it can be brought back', () => {
+  const [storage, one, other] = two();
+  other.remove('a');
+  assert.deepEqual(one.setAside(a), { ok: false, problem: 'removed', id: null });
+  assert.deepEqual(ids(storage), ['b']);
+  const { id } = one.setAside(changed(a));
+  assert.deepEqual(ids(storage), ['b', id]);
+  other.remove('b');
+  assert.equal(one.setAside(a).ok, true, 'now it cannot');
+
+  // A removed house that happens to be the same is no place for it either.
+  const [second, store, editor] = two();
+  edit(editor, changed(a));
+  editor.save({ ...a, id: 'z' });
+  editor.remove('z');
+  const kept = store.setAside(a);
+  assert.deepEqual(kept, { ...OK, id: kept.id });
+  assert.deepEqual(ids(second), ['b', 'a', kept.id]);
+});
+
+test('a house that cannot be set aside leaves nothing behind', () => {
+  const [storage, one, other] = two();
+  edit(other, changed(a));
+  const before = [...storage.data];
+  const { setItem } = storage;
+  storage.setItem = (key, text) => {
+    setItem(key, text);
+    throw new Error('late');
+  };
+  assert.deepEqual(one.setAside(changed(a, 'Mine')), { ok: false, problem: 'unavailable', id: null });
+  storage.setItem = setItem;
+  assert.deepEqual([...storage.data], before);
+});
+
+test('another name changes one house and not what is open', () => {
+  const [storage, one, other] = two();
+  assert.deepEqual(one.rename('b', 'Castle'), OK);
+  assert.deepEqual(houses(storage), [changed(b, 'Castle'), a]);
+  assert.deepEqual(createStore(storage).load().house.id, 'a');
+  assert.deepEqual(one.save(changed(a)), OK, 'it still knows its own house');
+  assert.deepEqual(one.rename('a', 'Villa'), OK);
+  assert.equal(one.news(changed(a)).house.name, 'Villa', 'a new name is not read until the house is opened');
+  other.remove('b');
+  for (const id of ['b', 'zzz']) assert.deepEqual(one.rename(id, 'New'), { ok: false, problem: 'missing' });
+  for (const [save, problem] of [['{oops', 'damaged'], [newer, 'newer-save']]) {
+    spoil(storage, 'a', save);
+    assert.deepEqual(one.rename('a', 'New'), { ok: false, problem });
+    assert.ok(entry(storage, 'a').endsWith(save));
+  }
+});
+
+test('of houses removed for good the last 50 notes are kept', () => {
+  const storage = filled(b);
+  const store = createStore(storage);
+  for (let n = 0; n < 53; n++) {
+    store.save({ ...a, id: `h${n}` });
+    store.remove(`h${n}`);
+  }
+  // One house can be brought back, and of the 52 before it two notes are gone.
+  const left = [...storage.data.keys()].filter((key) => key.startsWith(keyOf('h'))).map((key) => Number(key.slice(keyOf('h').length)));
+  assert.deepEqual(left.sort((x, y) => x - y), Array.from({ length: 51 }, (_, n) => n + 2));
+  assert.equal(store.removed().id, 'h52');
+  assert.deepEqual(ids(storage), ['b']);
+});
+
 const NAMES = ['getItem', 'setItem', 'removeItem', 'key'];
 const boom = (name) => { throw Object.assign(new Error('failed'), { name }); };
 /** What a call does when it fails. Only writes can be ignored or be full; the others then just throw. */

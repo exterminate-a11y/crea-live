@@ -906,6 +906,20 @@ test('a save in another tab does not stop the walker', () => {
   assert.equal(saved().rooms.length, 2);
 });
 
+test('my houses shows the open house as it is stored, also when the browser has not told about another tab', () => {
+  click('Rooms');
+  click('Add a room');
+  click('Bedroom');
+  assert.equal(labelled('Undo').disabled, false);
+  const other = createStore(win.localStorage);
+  const { house } = other.load();
+  assert.equal(other.save(renameHouse(house, 'Told late')).ok, true);
+  click(WORDS.houses);
+  click('Go back');
+  assert.equal(labelled('Undo').disabled, true, 'that version is on the screen');
+  assert.equal(saved().name, 'Told late');
+});
+
 test('my houses follows another tab, and a tap meant for the old list only shows the new one', () => {
   const other = createStore(win.localStorage);
   const add = (name) => {

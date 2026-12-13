@@ -44,7 +44,7 @@ export function createStore(storage) {
 
   // The version of a house that this store read for the player or wrote last: { id, made, save, content }.
   let seen = null;
-  let tried = null; // { id, save }: what it was about to write last; it can be there in spite of an error
+  let tried = null; // { house, save } of a write that failed, until it is known whether it is there all the same
 
   // ---- Reading ----
 
@@ -105,11 +105,19 @@ export function createStore(storage) {
 
   function see({ id, made, save }, house) {
     seen = { id, made, save, content: contentOf(house) };
+  }
+
+  /** Looks whether a write that failed has worked all the same. Later on the same text can come from another tab. */
+  function settle() {
+    if (!tried) return;
+    const { house, save } = tried;
+    const entry = entryAt(house.id);
     tried = null;
+    if (entry && !entry.removed && entry.save === save) see(entry, house);
   }
 
   /** Whether an entry is the version of the house that this store read or wrote last. */
-  const isSeen = ({ id, save }) => [seen, tried].some((one) => one?.id === id && one.save === save);
+  const isSeen = ({ id, save }) => seen?.id === id && seen.save === save;
 
   /** What keeps a house from being written over an entry, or null. */
   function obstacle(entry, house) {
@@ -207,12 +215,14 @@ export function createStore(storage) {
     /**
      * Looks whether the store has another version of a house than the one this store read or wrote last. Null
      * when it has not, and for a house it never had. Otherwise `{ house, problem, mine }`: the other version as
-     * `load` gives it, or why there is none; `mine` tells that the given house could be in no other place.
+     * `load` gives it, or why there is none; `mine` tells that the given house could be in no other place. That
+     * goes for every house it had when the storage cannot be read.
      */
     news(house) {
       const checked = asHouse(house);
-      return attempt({ house: null, mine: false }, () => {
-        const { id } = checked;
+      const { id } = checked;
+      return attempt({ house: null, mine: seen?.id === id }, () => {
+        settle();
         const entry = everything().find((other) => other.id === id);
         if (!entry ? seen?.id !== id : !entry.removed && isSeen(entry)) return null;
         const found = entry && !entry.removed ? read(entry.save, id) : { house: null, problem: entry ? 'removed' : 'missing' };
@@ -260,6 +270,7 @@ export function createStore(storage) {
       const { id } = checked;
       const save = toJSON(checked);
       return attempt({ ok: false }, () => {
+        settle();
         const late = takeOver(put, id);
         const old = entryAt(id);
         // A new house waits as well, because the one that could not be taken over comes before it in the list.
@@ -267,8 +278,13 @@ export function createStore(storage) {
         const problem = old ? obstacle(old, checked) : seen?.id === id ? 'missing' : null;
         if (problem) return { ok: false, problem };
         const made = old ? old.made : nextPlace(stored());
-        tried = { id, save };
-        put(keyOf(id), wrap({ made, removed: 0, save }), late?.id);
+        try {
+          put(keyOf(id), wrap({ made, removed: 0, save }), late?.id);
+        } catch (err) {
+          tried = { house: checked, save };
+          quietly(settle);
+          throw err;
+        }
         see({ id, made, save }, checked);
         remember(id);
         return { ok: true, problem: null };
@@ -334,10 +350,9 @@ export function createStore(storage) {
         if (!entry) return { ok: false, problem: 'missing' };
         setRemoved(entry, 1 + Math.max(...entries.map((other) => other.removed)), late?.id);
         // One that stays, here or because storage fails, is dropped with the next removal.
-        const before = late ? [] : entries.filter(canReturn);
-        for (const other of before) quietly(() => bury(other));
-        const notes = entries.filter((other) => other.removed && !canReturn(other)).sort(byRemoval);
-        for (const other of notes.slice(0, -MAX_GONE)) quietly(() => storage.removeItem(keyOf(other.id)));
+        const dropped = entries.filter((other) => other.removed && !(late && canReturn(other))).sort(byRemoval);
+        for (const other of dropped.slice(0, -MAX_GONE)) quietly(() => storage.removeItem(keyOf(other.id)));
+        for (const other of dropped.slice(-MAX_GONE).filter(canReturn)) quietly(() => bury(other));
         return { ok: true, problem: null };
       });
     },
@@ -396,10 +411,8 @@ const nextPlace = (entries) => Math.max(Date.now() * 1000, ...entries.map((entry
 
 const canReturn = (entry) => entry.removed > 0 && entry.save !== GONE;
 
-// The same for a room or an item however its fields came to be in order.
-const fields = (part) => Object.entries(part).sort(([a], [b]) => (a < b ? -1 : 1));
 /** What makes two houses the same for a player: everything but the id and the number for the next part. */
-const contentOf = ({ name, rooms, items }) => JSON.stringify([name, rooms.map(fields), items.map(fields)]);
+const contentOf = ({ name, rooms, items }) => JSON.stringify([name, rooms, items]);
 
 function holds(entry, content) {
   const { house } = read(entry.save);

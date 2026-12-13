@@ -6,11 +6,13 @@ import { readdirSync, readFileSync } from 'node:fs';
 const root = new URL('../', import.meta.url);
 const src = new URL('src/', root);
 
-// For the files of each folder in src, where their imports may lead. Files beside the folders start the app.
+// For the files of each folder in src, and for each file beside the folders, where their imports may lead.
 const LAYERS = {
   model: ['src/model/'],
   view: ['src/model/', 'src/view/', 'vendor/three/'],
   ui: ['src/model/', 'src/view/', 'src/ui/'],
+  'main.js': ['src/ui/app.js', 'src/offline.js'],
+  'offline.js': [],
 };
 
 /** What a file imports, in any form: import, export ... from, and import() with a plain text. */
@@ -31,8 +33,8 @@ function forbidden(file, text) {
 }
 
 test('imports only go downwards, and only the view uses three.js', () => {
-  const files = readdirSync(src, { recursive: true }).filter((file) => file.endsWith('.js') && file.includes('/'));
-  for (const layer of Object.keys(LAYERS)) assert.ok(files.some((file) => file.startsWith(`${layer}/`)));
+  const files = readdirSync(src, { recursive: true }).filter((file) => file.endsWith('.js'));
+  for (const layer of Object.keys(LAYERS)) assert.ok(files.some((file) => file === layer || file.startsWith(`${layer}/`)), layer);
   let seen = 0;
   for (const file of files) {
     assert.ok(Object.hasOwn(LAYERS, file.split('/')[0]), `${file} is in a known layer`);
@@ -44,13 +46,19 @@ test('imports only go downwards, and only the view uses three.js', () => {
 });
 
 test('the check notices an import that goes up, in every form', () => {
-  for (const [file, target] of [['model/a.js', '../view/b.js'], ['model/a.js', '../ui/b.js'], ['model/a.js', '../../vendor/three/b.js'], ['view/a.js', '../ui/b.js'], ['view/furniture/a.js', '../../ui/b.js'], ['ui/a.js', 'three'], ['ui/a.js', 'https://example.com/b.js']]) {
+  for (const [file, target] of [['model/a.js', '../view/b.js'], ['model/a.js', '../ui/b.js'], ['model/a.js', '../../vendor/three/b.js'], ['view/a.js', '../ui/b.js'], ['view/furniture/a.js', '../../ui/b.js'], ['ui/a.js', 'three'], ['ui/a.js', 'https://example.com/b.js'], ['ui/a.js', '../offline.js'], ['model/a.js', '../main.js'], ['main.js', './view/view.js'], ['main.js', './ui/session.js'], ['offline.js', './ui/app.js']]) {
     for (const line of [`import '${target}';`, `import { b } from "${target}";`, `import {\n  b,\n} from '${target}';`, `export * from '${target}';`, `const b = await import('${target}');`]) {
       assert.deepEqual(forbidden(file, line), [target], line);
     }
   }
   assert.deepEqual(forbidden('ui/a.js', "import { b } from '../view/b.js';\n// import '../nowhere.js'"), []);
   assert.throws(() => importsOf('import(name)'));
+});
+
+test('the service worker is one file that loads no other code', () => {
+  const text = readFileSync(new URL('sw.js', root), 'utf8');
+  assert.deepEqual(importsOf(text), []);
+  assert.doesNotMatch(text, /\bimportScripts\b/);
 });
 
 test('the page may only load from its own site', () => {

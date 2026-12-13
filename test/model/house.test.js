@@ -689,6 +689,7 @@ test('a copy is the same house under an id of its own', () => {
     const house = randomHouse(random(seed), seed % 6, seed % 6 ? 8 : 0);
     const before = structuredClone(house);
     const copy = h.copyHouse(house);
+    assert.deepEqual(h.copyHouse(house, 'mine'), { ...copy, id: 'mine' });
     assert.deepEqual({ ...copy, id: house.id }, before);
     assert.deepEqual(house, before);
     assert.deepEqual(fromJSON(toJSON(copy)), copy);

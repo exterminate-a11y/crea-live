@@ -111,11 +111,10 @@ export function createSession({
     return last;
   }
 
-  /** News about the open house from the store; null when there is none, and when the store cannot tell. */
+  /** News about the open house from the store, or null. */
   function getNews() {
     try {
-      const news = store.news(house());
-      return news?.problem === 'unavailable' ? null : news;
+      return store.news(house());
     } catch (e) {
       report(e);
       return null;
@@ -125,7 +124,7 @@ export function createSession({
   /** Whether the house would be lost, or its last changes, if the app closed now. */
   function atRisk() {
     const news = getNews();
-    return news ? news.mine : unsaved;
+    return news && news.problem !== 'unavailable' ? news.mine : unsaved || !!news?.mine;
   }
 
   /**
@@ -191,6 +190,7 @@ export function createSession({
   function catchUp() {
     if (mode !== 'build') return;
     const news = getNews();
+    if (news?.problem === 'unavailable') return; // there may be nothing wrong; it counts when the house is left
     if (news?.mine) save(); // nobody else has this one
     else if (news?.house) takeOver();
     else if (news) {

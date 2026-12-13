@@ -6,6 +6,8 @@ Three layers. Imports only go downwards: `ui` -> `view` -> `model`.
 - `src/view/` draws a house with three.js. Never changes the house.
 - `src/ui/` touch controls. Changes the house only through model functions.
 
+`src/main.js` starts the app and `src/offline.js`; neither is imported by the layers.
+
 Plain ES modules, no build step. The only library is `vendor/three/`.
 
 ## House data (version 2)
@@ -44,7 +46,7 @@ Houses are treated as immutable: an edit returns a new house, or the same one wh
 - `moveItem(house, id, worldX, worldZ)`, `rotateItem(house, id)`, `removeItem(house, id)` -> house
 - `paintRoom(house, id, { wall?, floor?, wallPattern?, floorPattern? })` -> house
 - `renameHouse(house, name)` -> house; 1 to 24 characters after trimming
-- `copyHouse(house)` -> the same house under a new id, for opening a copy from a file next to the house it was made from
+- `copyHouse(house, id?)` -> the same house under another id; a new one is made up when none is given
 - `itemRect(house, item)` -> `{ x0, z0, x1, z1 }` in world cells, rotation applied
 
 A resize or a moved room keeps every item legal: items are nudged to the nearest legal spot. An edit that cannot keep them all returns the house unchanged; it never drops furniture.
@@ -76,24 +78,26 @@ The clear zone is the door's width and one cell deep on each side. Items are not
 - `load()` -> `{ house, problem }`: the house that was open last, or the newest readable one when that is gone or cannot be read; both null when there are no houses
 - `list()` -> `{ houses: [{ id, name, house, problem }], problem }`: in the order they were made; `house` is null for one that cannot be read, which stays stored as it is, and `name` too when it cannot be made out
 - `open(id)` -> `{ house, problem }`: reads a house and, when it can be read, makes it the one `load()` gives next time
-- `save(house)` -> `{ ok, problem }`: stores it under its own id and makes it the one that is open. Gives up the last removed house when it needs the space. It writes over the version that this store read with `load` or `open` or wrote last itself, and over the same house, and refuses otherwise
-- `news(house)` -> null when the store has no other version of this house than that one, else `{ house, problem, mine }`: the version that is there, or why there is none, and whether the given house could be in no other place
+- `save(house)` -> `{ ok, problem }`: stores it under its own id and makes it the one that is open. Gives up the last removed house when it needs the space. It writes over the version that this store read with `load` or `open` or wrote last itself, and over the same house, and refuses otherwise. A version is known by its text, so one that another tab has changed and changed back counts as the one this store read
+- `news(house)` -> null when the store has no other version of this house than that one, else `{ house, problem, mine }`: the version that is there, or why there is none, and whether the given house could be in no other place. When storage cannot be read that is true for a house this store has read or written
 - `setAside(house)` -> `{ ok, problem, id }`: keeps a house that `save` refused, under a new id when its own place is taken. The same house in the list is used instead of a second copy; the same means the same name, rooms and furniture
 - `rename(id, name)` -> `{ ok, problem }`: another name for a house, without opening it
 - `remove(id)` -> `{ ok, problem }`: takes a house away but keeps the last one removed; `removed()` -> `{ id, name, house } | null`, with `name` and `house` as in `list()`; `restore()` -> `{ ok, problem, id }` puts it back
 
 `problem` is null, `'damaged'`, `'newer-save'`, `'full'`, `'unavailable'`, `'missing'`, `'removed'` or `'changed'` (another tab has stored a version this store has not read). The single house of the first releases is taken over, and again when an older app saves something new there; its old key is only read.
 
-Of a removed house that cannot come back, a short note stays under its key, so that a tab still showing it can tell that it was removed. The last 50 notes are kept.
+Of a removed house that cannot come back, a short note stays under its key, so that a tab still showing it can tell that it was removed. A removal keeps the 50 newest notes and deletes older ones.
 
 Several tabs can be open. A tab looks for news of the house it has open when it is shown again and when another tab saves, after a walk if one is going on:
 - Another tab went on with the house: this tab takes that version over, with a new undo history and nothing selected.
-- Both have changes: the one stored first keeps its place, and the other becomes a house of its own with the same name. From then on the tabs have different houses, so one clash adds one house at most.
-- The house was removed in another tab: it stays on the screen with a message, and ⚠️ brings it back. Changes made here go to a house of their own.
+- Both have changes: the one stored first keeps its place, and the other becomes a house of its own with the same name. From then on the tabs have different houses, so a clash adds one house at most and does not repeat.
+- The house was removed in another tab: it stays on the screen with a message, and ⚠️ brings it back, or stores it as a house of its own when it can no longer come back. Changes made here go to a house of their own.
 - A newer app saved it: that save stays as it is, the player is told once and again on ⚠️, and changes made here go to a house of their own.
 - The stored house disappeared or is damaged: the one on the screen is stored again. A house removed more than 50 removals ago counts as disappeared.
 
-A tab that is left stores what could be in no other place, also during a walk, and otherwise leaves the store as it is. When there is no space or storage does not work, nothing is written over and the player is told.
+A tab that is left stores what could be in no other place, also during a walk, and otherwise leaves the store as it is. When there is no space or a save fails, no house in the list is written over and the player is told. Storage that cannot be read is not told when a tab is shown again, but at the next save, when another house is opened, or when the tab is left.
+
+Browsers give a page no lock on this storage. A save reads what is there and writes right after that, without a pause, but two tabs that save in the same instant could still write over each other.
 
 ## View API
 

@@ -9,11 +9,15 @@ if (!(limit > 0)) throw new Error('The limit must be above 0 seconds');
 // Its own process group, so that the test files' processes can be stopped along with it.
 const run = spawn(process.execPath, ['--test', '--test-timeout=60000', ...args], { stdio: 'inherit', detached: true });
 
+let stopped = false;
+
 function stopAll() {
   try {
     process.kill(-run.pid, 'SIGKILL');
+    stopped = true;
   } catch (e) {
-    if (e.code !== 'ESRCH') throw e; // nothing left to stop
+    // Nothing left to stop. After a first stop macOS says EPERM for that while the processes are cleared away.
+    if (e.code !== 'ESRCH' && !(stopped && e.code === 'EPERM')) throw e;
   }
 }
 
