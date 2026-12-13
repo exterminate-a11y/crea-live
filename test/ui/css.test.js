@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { BUTTON } from '../../src/ui/overlay.js';
+import { WORDS } from '../../src/ui/words.js';
 
 const source = readFileSync(new URL('../../css/app.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 const CLOSE = { '(': ')', '[': ']', '{': '}' };
@@ -79,7 +80,107 @@ test('the joystick has a size, and phones held sideways get the bar on the right
   const rules = parse(source);
   const body = (list, name) => list.filter((rule) => rule.name === name).map((rule) => rule.body).join(';');
   assert.match(body(rules, '.stick'), /position: absolute;[\s\S]*width: 128px;\s*height: 128px;/);
-  const wide = rules.find((rule) => rule.name.includes('orientation: landscape')).rules;
+  const wide = rules.find((rule) => rule.name === '@media (orientation: landscape) and (max-height: 560px)').rules;
   assert.match(body(wide, '.bar'), /flex-direction: column;/);
   assert.match(body(wide, '.bar'), /left: auto;/);
+});
+
+/** Does one part of a media query, such as `(max-width: 399px)`, hold on a screen of this size? */
+function holds(condition, width, height) {
+  const [, name, value] = /^\(([a-z-]+): ([a-z0-9]+)(?:px)?\)$/.exec(condition) ?? assert.fail(condition);
+  if (name === 'orientation') return value === (width > height ? 'landscape' : 'portrait');
+  if (name === 'prefers-reduced-motion') return false;
+  return { 'max-width': width, 'max-height': height }[name] <= parseInt(value, 10);
+}
+
+/** The last value given to a property by rules with exactly one of these selectors. */
+function value(property, selectors, width, height) {
+  const found = [];
+  const visit = (rules) => {
+    for (const { name, body, rules: inner } of rules) {
+      if (name.startsWith('@media')) {
+        const some = name.slice(7).split(', ').some((query) => query.split(' and ').every((c) => holds(c, width, height)));
+        if (some) visit(inner);
+      } else if (name.split(',').some((s) => selectors.includes(s.trim()))) {
+        for (const line of body.split(';')) if (line.split(':')[0].trim() === property) found.push(line.split(':')[1].trim());
+      }
+    }
+  };
+  visit(parse(source));
+  return found.at(-1);
+}
+
+// Wider than measured on a phone, so there is some air.
+const ICON = 35;
+const WALK_WORD = 48;
+
+test('the top row fits on narrow phones, with and without the warning button, also while painting on its side', () => {
+  const screens = [[320, 568], [360, 640], [375, 667], [390, 844], [412, 915], [568, 320], [640, 360], [667, 375]];
+  for (const [width, height] of screens) for (const painting of [false, true]) for (const warning of [false, true]) {
+    const sideways = width > height;
+    const px = (...args) => parseInt(value(...args, width, height), 10);
+    const btn = px('--btn', [':root']);
+    const edge = px('--gap', [':root']);
+    const taken = !sideways ? edge : edge + px('--bar', [':root']) + (painting ? px('--tray', [':root']) : 0);
+    const space = width - edge - taken;
+    const own = value('gap', ['.top'], width, height);
+    const gap = own === 'var(--gap)' ? edge : parseInt(own, 10);
+    const padding = value('padding', ['.go', '.top .go', ...(painting ? ['[data-tool="paint"] .top .go'] : [])], width, height).split(' ').map((n) => parseInt(n, 10));
+    const hidden = warning && value('display', ['.warn:not([hidden]) ~ .go .words'], width, height) === 'none';
+    const walk = Math.max(btn, padding[1] + padding[3] + ICON + (hidden ? 0 : px('gap', ['.btn']) + WALK_WORD));
+    const round = warning ? 4 : 3;
+    const used = round * btn + round * gap + walk;
+    assert.equal(btn, 56);
+    assert.ok(gap >= 5);
+    assert.ok(used <= space, `${used} of ${space} px on ${width}x${height}${painting ? ', painting' : ''}${warning ? ', warning' : ''}`);
+  }
+});
+
+test('a name can be typed in Safari: selecting is on, and the text is large enough not to zoom', () => {
+  assert.equal(value('-webkit-user-select', ['*', '.name-input'], 320, 568), 'text');
+  assert.equal(value('user-select', ['*', '.name-input'], 320, 568), 'text');
+  assert.ok(parseInt(value('font-size', ['.name-input'], 320, 568), 10) >= 16);
+});
+
+test('what is for the parent is as easy to tap as the rest, and long names stay inside on a narrow phone', () => {
+  for (const name of ['.grown-ups', '.copy-open', '.copy-save', '.older']) {
+    for (const size of ['min-width', 'min-height']) assert.equal(value(size, ['.btn', name], 320, 568), 'var(--btn)', name);
+  }
+  for (const name of ['.copy-open', '.copy-save', '.older']) assert.equal(value('width', [name], 320, 568), '100%');
+  assert.equal(value('min-width', ['.copy-save .words'], 320, 568), '0');
+  assert.equal(value('overflow-wrap', ['.copy-save .words'], 320, 568), 'anywhere');
+  assert.equal(value('grid-template-columns', ['.older'], 320, 568), '72px minmax(0, 1fr)');
+  assert.equal(value('position', ['.home-first', '.houses-words'], 320, 568), undefined, 'the reminder covers nothing');
+});
+
+test('a message on a phone held sideways stays below the top row, and has lines long enough for the longest one', () => {
+  const texts = Object.values(WORDS).flatMap((part) => (typeof part === 'object' ? Object.values(part) : [part])).filter((text) => typeof text === 'string');
+  for (const [width, height] of [[568, 320], [640, 360], [667, 375], [844, 390]]) {
+    const top = value('inset', ['.note'], width, height);
+    assert.match(top, /^calc\(var\(--st\) \+ var\(--btn\) \+ 2 \* var\(--gap\)\) /, 'the top row is a gap, a button and a gap high');
+    assert.equal(value('transform', ['.note'], width, height), 'none');
+    assert.equal(value('margin', ['.note'], width, height), 'auto');
+    const space = height - 56 - 3 * 8;
+    const box = Math.min(parseInt(value('max-width', ['.note'], width, height), 10), width - 16);
+    const letters = Math.floor((box - 40) / 10.5); // a letter is 19 px high and at most about this wide on average
+    for (const text of texts) {
+      const lines = Math.ceil(text.length / letters) + 1; // one more, as lines break between words
+      assert.ok(lines * 23 + 32 + 16 + 56 <= space, `${lines} lines on ${width}x${height}: ${text}`);
+    }
+  }
+  assert.equal(value('top', ['.note'], 320, 568), '50%', 'in the middle on a phone held upright');
+});
+
+test('a passing message on My houses is beside the cross, in the head of the page', () => {
+  const selector = '#ui .houses:not([hidden]) ~ .toast';
+  for (const [width, height] of [[320, 568], [568, 320]]) {
+    assert.equal(value('top', [selector], width, height), 'calc(var(--st) + var(--gap) + 5px)');
+    assert.equal(value('right', [selector], width, height), 'calc(var(--sr) + var(--gap) + var(--btn) + var(--gap))');
+    for (const side of ['left', 'bottom']) assert.equal(value(side, [selector], width, height), 'auto');
+    assert.equal(value('transform', [selector], width, height), 'none');
+  }
+});
+
+test('floor plans have the shape the rooms are worked out for', () => {
+  assert.equal(value('aspect-ratio', ['.plan'], 320, 568), '3 / 2');
 });

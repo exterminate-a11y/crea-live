@@ -6,8 +6,8 @@ import { doors } from '../model/layout.js';
 import { itemGlow } from './items.js';
 
 // What is left of the daylight, as the share of a paint that can still be seen: a violet dusk,
-// bright enough to walk through a room without a lamp.
-export const DUSK = { r: 0.35, g: 0.33, b: 0.46 };
+// bright enough to walk through a room without a lamp, dark enough for a lamp to stand out.
+export const DUSK = { r: 0.27, g: 0.255, b: 0.37 };
 
 const REACH = 4.6; // cells
 const LOWEST = 0.3; // a shining floor still has to reach the floor around it

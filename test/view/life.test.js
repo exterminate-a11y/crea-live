@@ -53,9 +53,24 @@ test('at night every glowing kind lights the floor and walls near it, and no roo
   }
 });
 
-test('dusk leaves enough light to see by', () => {
-  const view = open(bare, 'walk', 'night'), lamp = view.scene.children.find((o) => o.isHemisphereLight);
-  for (const light of [lamp.color, lamp.groundColor]) assert.ok((light.r * 0.2126 + light.g * 0.7152 + light.b * 0.0722) * lamp.intensity > Math.PI * 0.2);
+const luma = (r, g, b) => r * 0.2126 + g * 0.7152 + b * 0.0722;
+
+test('a room without a lamp is a little over half as bright as by day: enough to see by, and a lamp stands out', () => {
+  const sky = (time) => {
+    const { color, groundColor } = open(bare, 'walk', time).scene.children.find((o) => o.isHemisphereLight);
+    return [color, groundColor].map((c) => luma(c.r, c.g, c.b));
+  };
+  const day = sky('day');
+  sky('night').forEach((light, i) => {
+    const share = (light / day[i]) ** (1 / 2.2); // as it looks on a screen
+    assert.ok(share > 0.52 && share < 0.58, `${share} of the day`);
+  });
+  // The brightest spot around a lamp, next to the same floor without one.
+  for (const room of bare.rooms) {
+    const dark = floorLight(open(bare, 'walk', 'night'), room), lit = floorLight(open(put(bare, 'lamp', room).house, 'walk', 'night'), room);
+    const gain = Math.max(...[...lit].map(([key, v]) => v / dark.get(key))) ** (1 / 2.2);
+    assert.ok(gain > 1.4, `${gain} times as bright`);
+  }
 });
 
 test('lamps cost nothing to draw: no extra lights, meshes or triangles', () => {
@@ -176,6 +191,20 @@ test('pets are drawn where the list says in walk mode, facing the way they go', 
     assert.deepEqual(where(), [1.25, 2.5]);
     view.setPets(null);
     assert.deepEqual(where(), home);
+  }
+});
+
+test('in walk mode each pet is drawn once, with one shadow, and not at its home as well', () => {
+  for (const { kind } of ITEMS.filter((i) => i.pet)) {
+    const { house, id } = put(bare, kind);
+    for (const list of [null, [{ itemId: id, x: 3, z: 3, yaw: 1, moving: true }]]) {
+      const view = open(house);
+      view.setPets(list);
+      view.prepare();
+      assert.equal(named(view, `item ${kind}`).count, 1, kind);
+      assert.equal(named(view, 'pet shadows').count, 1, kind);
+      assert.equal(named(view, 'shadows')?.count ?? 0, 0, `${kind}: nothing is left at its home`);
+    }
   }
 });
 

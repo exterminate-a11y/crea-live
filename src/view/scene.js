@@ -449,30 +449,32 @@ export function createHouseScene() {
   const LEAN = COS / SIN;
   const SMALL = 0.5; // cells
 
-  function pickItem(x, z) {
+  // All things under the finger, the best one first, and the one that was meant.
+  function pickItems(x, z) {
     const slack = Math.min(14 / cam.scale, 0.45); // about half a fingertip, less than a step in the house
-    // Where several things are under the finger, the chosen one comes first, then small things, which
-    // have no other place to be touched, then other things that stand, then rugs. A finger just beside
-    // a thing that stands on a rug still means that thing.
+    // Where several things are under the finger, small things come first, which have no other place to
+    // be touched, then other things that stand, then rugs. A finger just beside a thing that stands on
+    // a rug still means that thing.
     const rank = (item, distance) => {
-      if (item.id === selection?.itemId) return 3;
       const { w, d, flat: lies } = itemKind(item.kind);
       if (lies) return 0;
       return distance === 0 && Math.max(w, d) <= SMALL ? 2 : distance <= slack / 2 ? 1 : 0;
     };
-    let best = null;
+    const hits = [];
     for (const item of items()) {
       const r = itemRect(house, item), h = itemKind(item.kind).h;
       const dx = Math.max(r.x0 - x, x - r.x1, 0), dz = Math.max(r.z0 - h * LEAN - z, z - r.z1, 0);
       const distance = Math.hypot(dx, dz);
       if (distance > slack) continue;
       const height = Math.min(h, (r.z1 - z) / LEAN); // where the view line meets the item; higher is in front
-      const first = rank(item, distance);
-      if (!best || first > best.first || (first === best.first && (distance < best.distance || (distance === best.distance && height > best.height)))) {
-        best = { item, distance, height, first };
-      }
+      hits.push({ item, distance, height, first: rank(item, distance) });
     }
-    return best?.item;
+    hits.sort((a, b) => b.first - a.first || a.distance - b.distance || b.height - a.height);
+    // The chosen thing is meant before any other, but that does not change the order.
+    const meant = hits.find(({ item }) => item.id === selection?.itemId) ?? hits[0];
+    const touched = hits.some(({ distance }) => distance === 0);
+    const stack = hits.filter((hit, i) => !touched || hit.distance === 0 || i === 0 || hit === meant);
+    return { item: meant?.item, stack: stack.map(({ item }) => item.id) };
   }
 
   function pickRoom(x, z) {
@@ -480,11 +482,12 @@ export function createHouseScene() {
     return rooms().find((r) => within(r, 0)) ?? rooms().find((r) => within(r, BUILD_WALL_H * LEAN));
   }
 
-  // An item hit also names the item's room.
+  // An item hit also names the item's room and, in `stack`, everything else at that point. Without an
+  // item there is no `stack`.
   function pick(px, py) {
     const at = toGround(cam, finite(px, 'x'), finite(py, 'y'));
-    const item = pickItem(at.x, at.z);
-    if (item) return { itemId: item.id, roomId: item.roomId, ...at };
+    const { item, stack } = pickItems(at.x, at.z);
+    if (item) return { itemId: item.id, roomId: item.roomId, stack, ...at };
     const room = pickRoom(at.x, at.z);
     return room ? { roomId: room.id, ...at } : at;
   }

@@ -21,6 +21,9 @@ function memory(entries = {}) {
     data,
     broken: false,
     writes: 0,
+    get length() { return data.size; },
+    key: (n) => [...data.keys()][n] ?? null,
+    removeItem: (k) => { data.delete(k); },
     getItem: (k) => data.get(k) ?? null,
     setItem(k, v) {
       if (this.broken) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' });
@@ -377,451 +380,35 @@ test('flush writes nothing when everything is saved already', () => {
   assert.equal(r.storage.writes, writes);
 });
 
-test('a damaged save is told, left alone until the first edit, and then kept as a copy', () => {
-  const storage = memory({ 'crea-live.house': '{oops' });
-  const r = rig({ storage });
-  assert.deepEqual(r.told, [WORDS.load.damaged]);
-  r.session.flush();
-  assert.equal(storage.data.get('crea-live.house'), '{oops');
-  r.session.addRoom('bedroom');
-  assert.equal(r.session.state.saveOk, true);
-  assert.ok([...storage.data.entries()].some(([k, v]) => k !== 'crea-live.house' && v === '{oops'));
-});
-
-test('a save from a newer version is told and stays untouched', () => {
-  const text = '{"version":999,"rooms":[]}';
-  const storage = memory({ 'crea-live.house': text });
-  const r = rig({ storage });
-  assert.deepEqual(r.told, [WORDS.load['newer-save']]);
-  r.session.addRoom('bedroom');
-  r.session.retrySave();
-  assert.deepEqual(r.told, [WORDS.load['newer-save'], WORDS.load['newer-save']], 'told again when asked to save');
-  r.session.flush();
-  assert.deepEqual([...storage.data], [['crea-live.house', text]]);
-  assert.equal(r.session.state.saveOk, false);
+test('a house that cannot be read is told and stays as it is, and what is built next is saved beside it', () => {
+  for (const [problem, text] of [['damaged', '{oops'], ['newer-save', '{"version":999,"rooms":[]}']]) {
+    const storage = memory({ 'crea-live.house.house-a': `1 0000 ${text}`, 'crea-live.open': 'house-a' });
+    const before = JSON.stringify([...storage.data]);
+    const r = rig({ storage });
+    assert.deepEqual(r.told, [WORDS.load[problem]]);
+    assert.equal(r.session.state.saveOk, true, 'nothing waits to be saved');
+    r.session.flush();
+    assert.equal(JSON.stringify([...storage.data]), before);
+    r.session.addRoom('bedroom');
+    assert.equal(r.session.state.saveOk, true);
+    assert.equal(storage.data.get('crea-live.house.house-a'), `1 0000 ${text}`);
+    const again = rig({ storage });
+    assert.deepEqual(again.told, []);
+    assert.equal(again.session.house.rooms.length, 1);
+    assert.equal(again.session.house.name, 'House 2');
+  }
 });
 
 test('storage that throws is told, not swallowed', () => {
   const boom = () => { throw new Error('no'); };
-  const r = rig({ storage: { getItem: boom, setItem: boom } });
+  const r = rig({ storage: { ...memory(), getItem: boom, setItem: boom, key: boom, length: 1 } });
   assert.deepEqual(r.told, [WORDS.load.unavailable]);
   assert.equal(r.session.state.saveOk, false);
-  const odd = rig({ store: { load: boom, save: boom } });
+  const odd = rig({ store: { load: boom, save: boom, list: boom, removed: boom } });
   odd.session.addRoom('bedroom');
   assert.ok(odd.told.length >= 1);
   assert.ok(odd.errors.length >= 1);
   assert.equal(odd.session.state.saveOk, false);
-});
-
-// --- the same house in two tabs ---
-
-const STORED = 'crea-live.house';
-const copies = (storage) => [...storage.data].filter(([key]) => key !== STORED).map(([, text]) => text);
-
-/** Tab A with a room in the house, and tab B that opened the same house and added a lot. */
-function twoTabs() {
-  const storage = memory();
-  const a = rig({ storage });
-  a.session.addRoom('bedroom');
-  const b = rig({ storage });
-  for (let i = 0; i < 8; i++) {
-    b.session.addRoom('kitchen');
-    b.session.addItem('lamp');
-  }
-  return { storage, a, b, stored: () => storage.data.get(STORED) };
-}
-
-test('a tab that is shown again goes on with what another tab has saved since', () => {
-  const { storage, a, b } = twoTabs();
-  a.moves.length = 0;
-  a.session.catchUp();
-  assert.deepEqual(a.session.house, b.session.house);
-  assert.deepEqual(a.moves, ['house'], 'all of it is in sight');
-  a.session.addItem('bed');
-  assert.equal(a.session.house.rooms.length, 9);
-  assert.equal(a.session.house.items.length, 9);
-  assert.equal(rig({ storage }).session.house.items.length, 9);
-  b.session.catchUp();
-  assert.deepEqual(b.session.house, a.session.house, 'and back');
-  assert.deepEqual([...copies(storage), ...a.told, ...a.said, ...a.errors], []);
-});
-
-test('taking over drops the selection and starts a new undo history', () => {
-  const { a, b, stored } = twoTabs();
-  assert.ok(a.session.state.sel && a.session.state.canUndo);
-  a.session.catchUp();
-  const before = stored();
-  assert.equal(a.session.state.sel, null);
-  assert.equal(a.session.selectionRect(), null);
-  a.session.undo();
-  a.session.redo();
-  a.session.removeSelected();
-  assert.equal(stored(), before);
-  assert.deepEqual(a.session.house, b.session.house);
-});
-
-test('with nothing new from another tab, coming back changes nothing', () => {
-  const a = rig();
-  a.session.catchUp();
-  a.session.addRoom('bedroom');
-  a.moves.length = 0;
-  const { house, state } = a.session;
-  const { writes } = a.storage;
-  rig({ storage: a.storage }); // only opened there
-  a.session.catchUp();
-  a.session.flush();
-  assert.equal(a.session.house, house);
-  assert.deepEqual(a.session.state, state);
-  assert.deepEqual([a.storage.writes, a.moves], [writes, []]);
-});
-
-test('a drag that is going on is dropped when another tab has saved, and the finger does no harm after it', () => {
-  for (const target of ['room', 'size', 'item']) {
-    const { a, b } = twoTabs();
-    b.session.setTool('rooms');
-    a.session.setTool('rooms');
-    if (target === 'item') a.session.addItem('lamp');
-    if (target === 'item') b.session.addRoom('kitchen'); // after the edit in tab A
-    if (target === 'room') a.swipe(a.middle(a.room()), [60, 400]);
-    else if (target === 'size') a.swipe([200, 300], [260, 300], { handle: 'e' });
-    else a.swipe(a.item(), [60, 400]);
-    assert.equal(a.session.state.dragging, target);
-    a.session.catchUp();
-    assert.equal(a.session.state.dragging, null);
-    assert.deepEqual([a.busy.at(-1), a.previews.at(-1)], [false, null]);
-    const before = a.storage.data.get(STORED);
-    a.g.move(1, 100, 420);
-    a.g.up(1, 100, 420);
-    assert.equal(a.storage.data.get(STORED), before);
-    assert.deepEqual(a.session.house, b.session.house);
-    assert.deepEqual(a.errors, []);
-  }
-});
-
-test('every touch is ended before a house from another tab comes in, and only then', () => {
-  const storage = memory();
-  const calls = [];
-  const make = () => createSession({
-    view: rig({ storage }).view, store: createStore(storage), clearArea: () => ({ x0: 4, y0: 68, x1: 316, y1: 492 }),
-    letGo: () => calls.push(a.house.rooms.length),
-  });
-  const a = make();
-  a.start();
-  const b = rig({ storage });
-  a.catchUp();
-  assert.deepEqual(calls, []);
-  b.session.addRoom('bedroom');
-  a.catchUp();
-  assert.deepEqual(calls, [0], 'while the old house is still there');
-  assert.equal(a.house.rooms.length, 1);
-});
-
-test('during a walk the house stays as it is; the one from the other tab comes when the walk ends', () => {
-  const { a, b } = twoTabs();
-  a.session.enterWalk();
-  const { house, walker } = a.session;
-  a.session.catchUp();
-  a.session.walk({ x: 0, y: 1 }, 0.1);
-  a.session.flush();
-  assert.equal(a.session.house, house);
-  assert.notEqual(a.session.walker, walker);
-  assert.equal(a.session.state.mode, 'walk');
-  a.session.exitWalk();
-  assert.deepEqual(a.session.house, b.session.house);
-  assert.equal(a.storage.data.get(STORED), toJSON(b.session.house));
-});
-
-test('a change saved on leaving is in the house the other tab goes on with', () => {
-  const { storage, a, b } = twoTabs();
-  a.session.catchUp();
-  storage.broken = true;
-  a.session.addItem('bed');
-  storage.broken = false;
-  a.session.flush(); // on leaving
-  b.session.catchUp();
-  b.session.addRoom('living');
-  a.session.catchUp();
-  assert.deepEqual([a.session.house.rooms.length, a.session.house.items.length], [10, 9]);
-  assert.equal(a.session.house.items.at(-1).kind, 'bed');
-  assert.deepEqual(copies(storage), []);
-});
-
-test('changes that could not be saved stay on the screen, told once, and saving them keeps a copy of the other tab', () => {
-  const { storage, a, b, stored } = twoTabs();
-  a.session.catchUp();
-  storage.broken = true;
-  a.session.addItem('bed');
-  storage.broken = false;
-  b.session.addRoom('living');
-  const theirs = stored();
-  const mine = a.session.house;
-  a.session.catchUp();
-  a.session.catchUp();
-  assert.equal(a.session.house, mine);
-  assert.equal(a.session.state.canUndo, true);
-  assert.equal(a.session.state.saveOk, false);
-  assert.equal(stored(), theirs);
-  assert.deepEqual(a.told, [WORDS.save.full, WORDS.twoTabs.changed]);
-  assert.equal(a.session.retrySave(), true);
-  assert.equal(stored(), toJSON(mine));
-  assert.deepEqual(copies(storage), [theirs]);
-  b.session.catchUp();
-  assert.deepEqual(b.session.house, mine);
-});
-
-test('a tab that is left does not write over what another tab has stored; its own unsaved house is set aside', () => {
-  for (const walking of [false, true]) for (const newer of [false, true]) {
-    const { storage, a, b, stored } = twoTabs();
-    a.session.catchUp();
-    storage.broken = true;
-    a.session.addItem('bed');
-    storage.broken = false;
-    if (walking) a.session.enterWalk();
-    if (newer) storage.data.set(STORED, '{"version":999,"rooms":[]}');
-    else b.session.addRoom('living');
-    const theirs = stored();
-    const mine = a.session.house;
-    a.session.flush(); // hidden, so it has not looked
-    a.session.flush();
-    assert.equal(stored(), theirs);
-    assert.deepEqual(copies(storage), [toJSON(mine)], 'one copy');
-    if (walking) a.session.exitWalk();
-    else a.session.catchUp();
-    assert.equal(a.session.house, mine);
-    assert.equal(a.told.at(-1), newer ? WORDS.load['newer-save'] : WORDS.twoTabs.changed);
-  }
-  // With everything saved there is nothing to set aside.
-  const { storage, a, stored } = twoTabs();
-  const theirs = stored();
-  a.session.flush();
-  assert.deepEqual([stored(), copies(storage)], [theirs, []]);
-});
-
-test('a house that is gone or broken when the tab is left is stored again, also during a walk', () => {
-  for (const text of [undefined, '{oops']) for (const walking of [false, true]) {
-    const { storage, a, stored } = twoTabs();
-    a.session.catchUp();
-    if (walking) a.session.enterWalk();
-    if (text) storage.data.set(STORED, text);
-    else storage.data.delete(STORED);
-    a.session.flush();
-    assert.equal(stored(), toJSON(a.session.house));
-    assert.deepEqual(copies(storage), text ? [text] : []);
-  }
-});
-
-test('when the stored house is gone or broken, the one on the screen stays and is stored again on leaving', () => {
-  for (const text of [undefined, '{oops']) {
-    const { storage, a, stored } = twoTabs();
-    a.session.catchUp();
-    const { house } = a.session;
-    if (text) storage.data.set(STORED, text);
-    else storage.data.delete(STORED);
-    a.session.catchUp();
-    assert.equal(a.session.house, house);
-    assert.equal(stored(), text, 'looking changes nothing');
-    assert.deepEqual(a.told, []);
-    a.session.flush();
-    assert.equal(stored(), toJSON(house));
-    assert.deepEqual(copies(storage), text ? [text] : []);
-    const { writes } = storage;
-    a.session.flush();
-    assert.equal(storage.writes, writes, 'once');
-  }
-  // An empty house is not worth storing again.
-  const empty = rig({ storage: memory({ [STORED]: toJSON(createHouse()) }) });
-  empty.storage.data.delete(STORED);
-  empty.session.catchUp();
-  empty.session.flush();
-  assert.equal(empty.storage.data.size, 0);
-});
-
-test('a house lost from the store gives way to a later one from another tab', () => {
-  const { storage, a, b } = twoTabs();
-  storage.data.delete(STORED);
-  a.session.catchUp();
-  b.session.addRoom('living');
-  a.session.catchUp();
-  const { writes } = storage;
-  a.session.flush();
-  assert.equal(storage.writes, writes);
-  assert.deepEqual(a.session.house, b.session.house);
-  assert.deepEqual([a.told, copies(storage)], [[], []]);
-});
-
-test('when a newer app has saved in another tab, its house is left alone from then on, also after a walk', () => {
-  for (const walking of [false, true]) {
-    const { a, stored, storage } = twoTabs();
-    a.session.catchUp();
-    storage.broken = true;
-    a.session.addItem('bed');
-    storage.broken = false;
-    a.told.length = 0;
-    const { house } = a.session;
-    if (walking) a.session.enterWalk();
-    const text = '{"version":999,"rooms":[]}';
-    storage.data.set(STORED, text);
-    a.session.catchUp();
-    assert.deepEqual(a.told, [WORDS.load['newer-save']], 'told at once, also during a walk');
-    a.session.catchUp();
-    a.session.flush(); // on leaving, with a change that is not saved
-    assert.equal(stored(), text);
-    assert.deepEqual(copies(storage), [], 'nothing is set aside');
-    a.session.exitWalk();
-    assert.deepEqual(a.told, [WORDS.load['newer-save']]);
-    assert.equal(a.session.house, house);
-    a.session.addRoom('living');
-    a.session.retrySave();
-    a.session.flush();
-    assert.equal(stored(), text);
-    assert.equal(a.session.state.saveOk, false);
-  }
-});
-
-test('a tab that could not read the save goes on when another tab has stored a house, unless something was built in it', () => {
-  for (const text of ['{oops', '{"version":999,"rooms":[]}']) for (const built of [false, true]) {
-    const storage = memory({ [STORED]: text });
-    const a = rig({ storage });
-    const frozen = a.told[0] === WORDS.load['newer-save'];
-    if (built) a.session.addRoom('bedroom');
-    const b = fiveRooms();
-    storage.data.set(STORED, b.getItem(STORED));
-    a.session.catchUp();
-    const keeps = built && frozen;
-    assert.equal(a.session.house.rooms.length, keeps ? 1 : 5);
-    assert.equal(a.session.state.saveOk, !keeps);
-    if (frozen) assert.deepEqual(a.told, [WORDS.load['newer-save']], 'no second message');
-    a.session.flush();
-    assert.equal(storage.data.get(STORED), b.getItem(STORED));
-    a.session.addRoom('bedroom');
-    assert.equal(storage.data.get(STORED) === toJSON(a.session.house), !keeps, 'and it saves again');
-  }
-});
-
-test('an untouched empty tab takes over the first house of another tab; a built one is set aside for a different house', () => {
-  const storage = memory();
-  const [a, b] = [rig({ storage }), rig({ storage })];
-  b.session.addRoom('bedroom');
-  a.session.catchUp();
-  assert.deepEqual(a.session.house, b.session.house);
-  assert.deepEqual([copies(storage), a.told], [[], []]);
-
-  // The save was cleared, and another tab started over.
-  const mine = toJSON(a.session.house);
-  const other = fiveRooms().getItem(STORED);
-  storage.data.set(STORED, other);
-  a.session.catchUp();
-  b.session.catchUp();
-  for (const r of [a, b]) {
-    assert.equal(toJSON(r.session.house), other);
-    assert.deepEqual(r.told, [WORDS.twoTabs.other]);
-  }
-  assert.deepEqual(copies(storage), [mine], 'one copy, however many tabs');
-  assert.equal(storage.data.get(STORED), other);
-});
-
-test('a house that cannot be set aside stays on the screen', () => {
-  const { storage, a, stored } = twoTabs();
-  const other = fiveRooms().getItem(STORED);
-  storage.data.set(STORED, other);
-  storage.broken = true;
-  const { house } = a.session;
-  a.session.catchUp();
-  assert.equal(a.session.house, house);
-  assert.deepEqual(a.told, [WORDS.twoTabs.changed]);
-  assert.equal(a.session.state.saveOk, false, 'the button in the message shows');
-  storage.broken = false;
-  a.session.catchUp();
-  assert.equal(a.session.state.saveOk, true);
-  assert.equal(toJSON(a.session.house), other);
-  assert.equal(stored(), other);
-  assert.deepEqual(copies(storage), [toJSON(house)]);
-});
-
-test('after a house could not be set aside, the first save that fails is told, once', () => {
-  const { storage, a } = twoTabs();
-  storage.data.set(STORED, fiveRooms().getItem(STORED));
-  storage.broken = true;
-  a.session.catchUp();
-  a.session.catchUp();
-  assert.deepEqual(a.told, [WORDS.twoTabs.changed]);
-  a.session.addItem('bed');
-  a.session.addItem('lamp');
-  a.session.catchUp();
-  a.session.addItem('lamp');
-  assert.deepEqual(a.told, [WORDS.twoTabs.changed, WORDS.save.full]);
-  assert.equal(a.session.state.saveOk, false);
-  storage.broken = false;
-  assert.equal(a.session.retrySave(), true);
-  assert.equal(storage.data.get(STORED), toJSON(a.session.house));
-});
-
-test('storage that fails while looking for news changes nothing', () => {
-  const { storage, a } = twoTabs();
-  const { house } = a.session;
-  storage.getItem = () => { throw new Error('no'); };
-  a.session.catchUp();
-  assert.equal(a.session.house, house);
-  assert.deepEqual([a.told, a.errors], [[], []]);
-  const odd = rig({ store: { load: () => ({ house: null, problem: null }), news: () => { throw new Error('no'); } } });
-  odd.session.catchUp();
-  assert.equal(odd.errors.length, 1);
-});
-
-test('a tab that is left saves its changes even when looking for news fails', () => {
-  const storage = memory();
-  const store = { ...createStore(storage), news: () => { throw new Error('no'); } };
-  const a = rig({ storage, store });
-  storage.broken = true;
-  a.session.addRoom('bedroom');
-  storage.broken = false;
-  a.session.flush();
-  assert.equal(storage.data.get(STORED), toJSON(a.session.house));
-  assert.equal(a.errors.length, 1);
-});
-
-test('a house seen to be gone from storage is set aside when another house is there as the tab is left', () => {
-  for (const other of [fiveRooms().getItem(STORED), '{"version":999,"rooms":[]}']) {
-    const { storage, a, stored } = twoTabs();
-    a.session.catchUp();
-    storage.data.delete(STORED);
-    a.session.catchUp();
-    storage.data.set(STORED, other);
-    a.session.flush();
-    assert.equal(stored(), other);
-    assert.deepEqual(copies(storage), [toJSON(a.session.house)]);
-  }
-});
-
-test('a house that was gone when the tab was left, and could not be stored again, is set aside the next time', () => {
-  const { storage, a, stored } = twoTabs();
-  a.session.catchUp();
-  a.session.enterWalk();
-  storage.data.delete(STORED);
-  storage.broken = true;
-  a.session.flush();
-  storage.broken = false;
-  const other = fiveRooms().getItem(STORED);
-  storage.data.set(STORED, other);
-  a.session.flush();
-  assert.equal(stored(), other);
-  assert.deepEqual(copies(storage), [toJSON(a.session.house)]);
-});
-
-test('the button named in the message keeps the house on the screen', () => {
-  const { storage, a, b } = twoTabs();
-  storage.broken = true;
-  a.session.addItem('bed');
-  storage.broken = false;
-  b.session.addRoom('living');
-  a.session.catchUp();
-  assert.equal(a.told.at(-1), WORDS.twoTabs.changed);
-  assert.match(WORDS.twoTabs.changed, /Tap ⚠️ to keep/);
-  assert.equal(a.session.state.saveOk, false);
-  const mine = a.session.house;
-  a.session.retrySave();
-  a.session.flush();
-  assert.deepEqual(rig({ storage }).session.house, mine);
 });
 
 test('every kind of furniture can be added to a fresh living room', () => {
@@ -1158,7 +745,7 @@ test('a small room with large cells is close enough, however little of the scree
 test('the app never calls a room too small right after coming close to it', () => {
   for (const [width, height] of SCREENS) for (let w = 3; w <= 12; w++) for (let d = 3; d <= 12; d++) {
     const r = ready({ storage: built([0, 0, w, d], [w, 0, 12, 12], [w + 12, 0, 12, 12]), width, height });
-    r.pinch(0.5);
+    r.view.zoomBy(0.5, 160, 280); // not by the player
     r.choose({ roomId: 'r1' });
     assert.deepEqual(r.during(() => r.session.setTool('stuff')), ['r1'], `${w}x${d}`);
     assert.deepEqual(r.during(() => r.session.setTool('stuff')), [], `${w}x${d} on ${width}x${height}`);
@@ -1192,6 +779,59 @@ test('the furniture tool comes close to a selected item, also when the tool is o
   assert.equal(r.session.state.tool, 'stuff');
   assert.deepEqual(r.during(() => r.session.setTool('stuff')), ['r2']);
   assert.deepEqual(r.during(() => r.session.setTool('stuff')), []);
+});
+
+test('after the player moved the camera the furniture tool zooms only to something out of sight', () => {
+  const moves = {
+    pan: (r) => r.session.gestures.pan({ dx: 5, dy: 0, target: {}, first: true }),
+    pinch: (r) => r.pinch(0.9),
+    'two-finger slide': (r) => r.pinch(1, 5, 5),
+  };
+  const small = (r) => {
+    const { x0, x1 } = r.session.selectionRect();
+    return (x1 - x0) / 312 < 0.5;
+  };
+  for (const [name, move] of Object.entries(moves)) for (const what of ['room', 'item']) {
+    const start = () => {
+      const r = ready({ storage: fiveRooms() });
+      r.choose({ roomId: 'r2' });
+      r.session.addItem('lamp');
+      const itemId = lastItem(r).id;
+      r.session.setTool('rooms');
+      r.choose({ roomId: 'r2' });
+      if (what === 'item') r.choose({ roomId: 'r2', itemId });
+      assert.ok(small(r));
+      return r;
+    };
+    const control = start();
+    assert.deepEqual(control.during(() => control.session.setTool('stuff')), ['r2'], 'the app moved the camera last');
+    const r = start();
+    move(r);
+    assert.deepEqual(r.during(() => r.session.setTool('stuff')), [], `${what} after a ${name}`);
+    r.choose({ roomId: 'r2' });
+    assert.deepEqual(r.during(() => r.session.setTool('stuff')), [], 'also another thing');
+    assert.deepEqual(r.during(() => r.session.addItem('lamp')), ['r2'], 'a new item still comes close');
+    r.session.setTool('rooms');
+    r.choose({ roomId: 'r3' });
+    assert.deepEqual(r.during(() => r.session.setTool('stuff')), ['r3'], 'the app moved the camera since');
+    const away = start();
+    move(away);
+    for (let i = 0; i < 8; i++) away.pinch(1.5);
+    away.pinch(1, -700, 0);
+    away.pinch(1, -700, 0);
+    assert.deepEqual(away.during(() => away.session.setTool('stuff')), ['r2'], `${what} out of sight after a ${name}`);
+  }
+});
+
+test('once adding an item moved the camera, a pan before that no longer counts', () => {
+  const r = ready({ storage: built([0, 0, 12, 12], [12, 0, 3, 3]) });
+  r.session.gestures.pan({ dx: 5, dy: 0, target: {}, first: true });
+  r.choose({ roomId: 'r1' });
+  assert.deepEqual(r.during(() => r.session.setTool('stuff')), []);
+  r.view.zoomBy(0.5, 160, 280);
+  assert.deepEqual(r.during(() => r.session.addItem('lamp')), ['r1']);
+  r.choose({ roomId: 'r2' });
+  assert.deepEqual(r.during(() => r.session.setTool('stuff')), ['r2'], 'the small room beside it');
 });
 
 test('with nothing selected the furniture tool leaves the camera alone', () => {
@@ -1335,4 +975,58 @@ test('after coming close every item has its turn and bin buttons, on each screen
       assert.deepEqual(Object.keys(spots), ['turn', 'bin'], `${w}x${d} on ${width}x${height} at ${x},${z}`);
     }
   }
+});
+
+// --- things that cover each other ---
+
+/** A living room with things at the same spot; each one is [kind, x, z]. */
+function piled(...things) {
+  const rooms = [{ id: 'r1', type: 'living', x: 0, z: 0, w: 7, d: 6, wall: 'mint', floor: 'wood', wallPattern: 'plain', floorPattern: 'plain' }];
+  const items = things.map(([kind, x, z], i) => ({ id: `i${i + 2}`, kind, roomId: 'r1', x, z, rot: 0 }));
+  return memory({ 'crea-live.house': toJSON({ ...createHouse(), nextId: items.length + 2, rooms, items }) });
+}
+
+test('with the furniture tool, tapping the chosen thing again goes through everything at that spot', () => {
+  const r = rig({ storage: piled(['roundrug', 3, 3], ['table', 3, 3], ['lamp', 6, 1]) });
+  r.session.setTool('stuff');
+  const chosen = () => r.session.house.items.find((i) => i.id === r.session.state.sel?.itemId)?.kind;
+  const seen = [];
+  for (let i = 0; i < 5; i++) {
+    r.tap(r.item(1));
+    seen.push(chosen());
+  }
+  assert.deepEqual(seen, ['table', 'roundrug', 'table', 'roundrug', 'table']);
+  for (let i = 0; i < 3; i++) {
+    r.tap(r.item(2));
+    assert.equal(chosen(), 'lamp', 'a single thing stays chosen');
+  }
+  r.tap(r.item(1));
+  assert.equal(chosen(), 'table', 'coming from elsewhere starts at the top');
+  r.tap(r.item(1));
+  const from = r.item(0);
+  r.drag(from, plus(from, cells(r, -1.5, 0)));
+  assert.deepEqual(r.session.house.items.map((i) => i.x), [1.5, 3, 6], 'the rug moves without the table');
+});
+
+test('the next thing comes from the stack the view gives; without one the thing stays chosen', () => {
+  const r = rig({ storage: piled(['roundrug', 3, 3], ['table', 3, 3], ['lamp', 6, 1]) });
+  r.session.setTool('stuff');
+  const tap = (itemId, stack) => {
+    const { pick } = r.view;
+    r.view.pick = () => ({ itemId, roomId: 'r1', x: 3, z: 3, ...(stack && { stack }) });
+    r.tap([100, 200]);
+    r.view.pick = pick;
+    return r.session.state.sel.itemId;
+  };
+  assert.equal(tap('i3', ['i4', 'i3', 'i2']), 'i3');
+  assert.equal(tap('i3', ['i4', 'i3', 'i2']), 'i2');
+  assert.equal(tap('i2', ['i4', 'i3', 'i2']), 'i4', 'it wraps around');
+  assert.equal(tap('i4'), 'i4');
+  assert.equal(tap('i4'), 'i4', 'no stack');
+  assert.equal(tap('i4', ['i2', 'i3']), 'i4', 'a stack without it');
+  r.session.setTool('rooms');
+  r.tap(r.item(1));
+  assert.deepEqual(r.session.state.sel, { roomId: 'r1' });
+  r.tap(r.item(1));
+  assert.deepEqual(r.session.state.sel, { itemId: 'i3' }, 'the room tool gives the thing on top');
 });

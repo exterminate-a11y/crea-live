@@ -1,12 +1,14 @@
-// Builds the buttons and connects the browser to the app state. All DOM code lives here.
+// Builds the buttons and connects the browser to the app state.
 
 import { ROOM_TYPES, ITEMS, GROUPS, PAINTS, PATTERNS } from '../model/catalog.js';
 import { createStore } from '../model/store.js';
 import { createView } from '../view/view.js';
 import { createSession } from './session.js';
-import { createGestures } from './gestures.js';
+import { createGestures, TAP_SLOP } from './gestures.js';
 import { createWalkInput } from './walkinput.js';
 import { createLoop } from './loop.js';
+import { createHousesScreen } from './houses.js';
+import { el, button } from './dom.js';
 import { groupFor } from './groups.js';
 import { roomButtons, itemButtons, toastGoesLow } from './overlay.js';
 import { WORDS } from './words.js';
@@ -21,25 +23,6 @@ const body = document.body;
 const canvas = document.getElementById('view');
 const ui = document.getElementById('ui');
 
-function el(tag, className, props = {}, ...children) {
-  const node = document.createElement(tag);
-  node.className = className;
-  for (const [k, v] of Object.entries(props)) {
-    if (k === 'text') node.textContent = v;
-    else if (k === 'click') node.addEventListener('click', v);
-    else node.setAttribute(k, v);
-  }
-  node.append(...children);
-  return node;
-}
-
-function button(className, icon, label, click, words) {
-  const b = el('button', `btn ${className}`, { type: 'button', 'aria-label': label, click });
-  b.append(el('span', 'icon', { text: icon, 'aria-hidden': 'true' }));
-  if (words) b.append(el('span', 'words', { text: words }));
-  return b;
-}
-
 /** Is a #rrggbb color so dark that marks on it have to be lighter? */
 function isDark(color) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
@@ -48,17 +31,40 @@ function isDark(color) {
 
 /**
  * Like a click, but also while another finger is on the glass: browsers make no click then, and the
- * walk buttons have to work with a thumb on the joystick.
+ * walk buttons have to work with a thumb on the joystick. With `slide`, a finger that moves away does
+ * what it would do beside the button, through `slide.down`, `move` and `up`.
  */
-function onTap(node, act) {
-  let from = null;
+function onTap(node, act, slide = null) {
+  let from = null; // { id, x, y, slid }
   let doneAt = -Infinity;
-  node.addEventListener('pointerdown', (e) => { from = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
-  node.addEventListener('pointercancel', () => { from = null; });
-  node.addEventListener('pointerup', (e) => {
-    const near = from?.id === e.pointerId && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 28;
+  const end = () => {
+    if (from?.slid) {
+      slide.up(from.id);
+      doneAt = performance.now(); // a click that follows is part of the slide
+    }
     from = null;
-    if (!near) return;
+  };
+  node.addEventListener('pointerdown', (e) => {
+    end(); // an earlier finger whose end got lost, or a second one
+    from = { id: e.pointerId, x: e.clientX, y: e.clientY, slid: false };
+  });
+  node.addEventListener('pointermove', (e) => {
+    if (!slide || from?.id !== e.pointerId) return;
+    if (!from.slid) {
+      if (Math.hypot(e.clientX - from.x, e.clientY - from.y) <= TAP_SLOP) return;
+      from.slid = true;
+      slide.down(from.id, from.x, from.y);
+    }
+    slide.move(from.id, e.clientX, e.clientY);
+  });
+  for (const type of ['pointercancel', 'lostpointercapture']) {
+    node.addEventListener(type, (e) => { if (from?.id === e.pointerId) end(); });
+  }
+  node.addEventListener('pointerup', (e) => {
+    if (from?.id !== e.pointerId) return;
+    const tapped = !from.slid && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 28;
+    end();
+    if (!tapped) return;
     doneAt = performance.now();
     act();
   });
@@ -72,7 +78,13 @@ function onTap(node, act) {
 const toast = el('div', 'toast', { role: 'status', 'aria-live': 'polite' });
 const noteText = el('p', 'note-text');
 const note = el('div', 'note', { role: 'alert', hidden: '' }, noteText,
-  button('note-ok', '👍', 'OK', () => { note.hidden = true; }, 'OK'));
+  button('note-ok', '👍', 'OK', () => {
+    if (performance.now() - noteAt < LOCK_MS) return; // a double tap does not dismiss the next message unread
+    waiting.shift();
+    showNote();
+  }, 'OK'));
+const waiting = []; // messages not dismissed yet; the first one is shown
+let noteAt = -Infinity; // when the one shown now appeared
 let toastTimer = null;
 
 function say(text) {
@@ -84,20 +96,31 @@ function say(text) {
 
 /** A message that stays until it is dismissed. */
 function tell(text) {
-  noteText.textContent = text;
-  note.hidden = false;
+  if (waiting.includes(text)) return;
+  waiting.push(text);
+  if (waiting.length === 1) showNote();
+}
+
+function showNote() {
+  note.hidden = waiting.length === 0;
+  if (!waiting.length) return;
+  noteText.textContent = waiting[0];
+  noteAt = performance.now();
 }
 
 // --- storage ---
 
-/** Browsers can refuse storage altogether; saving then fails with a message like any other failure. */
-function storage() {
-  try {
-    if (window.localStorage) return window.localStorage;
-  } catch { /* blocked: use the stand-in below */ }
-  const refuse = () => { throw new Error('storage is not available'); };
-  return { getItem: () => null, setItem: refuse, removeItem: refuse };
-}
+/**
+ * The browser's storage, asked for at every call: a browser can refuse even to hand it over, and may do so only
+ * for a while. The store takes the error for storage that does not work.
+ */
+const storage = {
+  get length() { return window.localStorage.length; },
+  key: (n) => window.localStorage.key(n),
+  getItem: (key) => window.localStorage.getItem(key),
+  setItem: (key, text) => window.localStorage.setItem(key, text),
+  removeItem: (key) => window.localStorage.removeItem(key),
+};
 
 // --- start ---
 
@@ -107,7 +130,8 @@ export function startApp(view) {
   let area = null;
   let shown = '';
   let sweep = null;
-  let sideways = innerWidth > innerHeight;
+  let width = innerWidth;
+  let houseId = null;
   let toastPlaced = true;
 
   const lock = () => { lockUntil = performance.now() + LOCK_MS; };
@@ -127,12 +151,13 @@ export function startApp(view) {
     if (ok) lock();
     else openSheet('rooms');
   }), 'Walk');
-  const top = el('div', 'top', {}, undo, redo, warn, walkBtn);
+  const housesBtn = button('round', '🏘️', WORDS.houses, press(() => { closeSheet(); housesScreen.open(); }));
+  const top = el('div', 'top', {}, housesBtn, undo, redo, warn, walkBtn);
 
   // Bottom bar
   const tools = {
     rooms: button('tool', '🏠', 'Rooms', press(() => pickTool('rooms')), 'Rooms'),
-    stuff: button('tool', '🪑', 'Furniture', press(() => pickTool('stuff')), 'Stuff'),
+    stuff: button('tool', '🪑', 'Stuff', press(() => pickTool('stuff')), 'Stuff'),
     paint: button('tool', '🎨', 'Paint', press(() => pickTool('paint')), 'Paint'),
   };
   const add = button('add', '➕', 'Add a room', press(() => openSheet(session.state.tool)), 'Add');
@@ -189,25 +214,26 @@ export function startApp(view) {
   // Card sheets
   const cards = el('div', 'cards scroll');
   const roomGroups = new Map(); // room id -> the group last used for it
-  const tabs = new Map(GROUPS.map((g) => [g.id, button('tab', g.icon, `${g.label} furniture`, press(() => showGroup(g.id)), g.label)]));
-  const tabRow = el('div', 'tabs scroll', { role: 'group', 'aria-label': 'Kinds of furniture' }, ...tabs.values());
+  const tabs = new Map(GROUPS.map((g) => [g.id, button('tab', g.icon, `${g.label} stuff`, press(() => showGroup(g.id)), g.label)]));
+  const tabRow = el('div', 'tabs scroll', { role: 'group', 'aria-label': 'Kinds of stuff' }, ...tabs.values());
   const sheet = el('section', 'sheet', { 'aria-label': 'Pick one' },
     el('div', 'head', {}, tabRow, button('round close', '✕', 'Close', () => closeSheet())), cards);
   const shade = el('div', 'shade', { hidden: '', click: () => closeSheet() });
   sheet.hidden = true;
 
+  const housesScreen = createHousesScreen({ session: () => session, press, lock, tell });
+
   // Walk controls
   const back = button('go back', '🔨', 'Back to building', () => {}, 'Build');
   onTap(back, press(() => { session.exitWalk(); lock(); }));
   const timeBtn = button('time', '🌙', 'Make it night', () => {});
-  onTap(timeBtn, () => { if (performance.now() >= lockUntil) session.toggleTime(); });
   const knob = el('div', 'knob');
   const stick = el('div', 'stick', { 'aria-hidden': 'true' }, knob);
 
   const startHint = el('div', 'start', { text: WORDS.start });
   const safe = el('div', 'safe', { 'aria-hidden': 'true' });
 
-  ui.append(safe, ...Object.values(floats), top, startHint, tray, bar, shade, sheet, stick, timeBtn, back, toast, note);
+  ui.append(safe, ...Object.values(floats), top, startHint, tray, bar, shade, sheet, stick, timeBtn, back, housesScreen.node, toast, note);
 
   function sayInView(text) {
     toastPlaced = false;
@@ -238,6 +264,8 @@ export function startApp(view) {
       loop.wake();
     },
   });
+  // A swipe that starts on this button looks around like any other.
+  onTap(timeBtn, () => { if (performance.now() >= lockUntil) session.toggleTime(); }, walkInput);
   const input = () => (session.state.mode === 'walk' ? walkInput : gestures);
 
   /** Ends every gesture without an edit; the joystick springs back. */
@@ -328,6 +356,10 @@ export function startApp(view) {
     loop.wake();
     if (!session) return;
     const s = session.state;
+    if (session.house.id !== houseId) {
+      houseId = session.house.id;
+      roomGroups.clear(); // room ids start again in every house
+    }
     const key = JSON.stringify([s.mode, s.tool, s.paintId, s.patternId, s.part, s.time, s.saveOk, s.canUndo, s.canRedo, s.empty]);
     if (key === shown) return;
     shown = key;
@@ -354,7 +386,7 @@ export function startApp(view) {
     timeBtn.setAttribute('aria-label', night ? 'Make it day' : 'Make it night');
     timeBtn.children[0].textContent = night ? '☀️' : '🌙';
     timeBtn.classList.toggle('night', night);
-    add.setAttribute('aria-label', s.tool === 'stuff' ? 'Add furniture' : 'Add a room');
+    add.setAttribute('aria-label', s.tool === 'stuff' ? 'Add stuff' : 'Add a room');
     add.classList.toggle('pulse', s.empty);
     startHint.hidden = walking || !s.empty;
   }
@@ -407,9 +439,10 @@ export function startApp(view) {
     letGo();
     area = null;
     view.resize();
-    // After turning the phone, the old zoom and position rarely suit the new shape.
-    if (sideways !== innerWidth > innerHeight) {
-      sideways = !sideways;
+    // After turning the phone, the old zoom and position rarely suit the new shape. Only turning changes
+    // the width; a keyboard or a browser bar takes height.
+    if (innerWidth !== width) {
+      width = innerWidth;
       session.reframe();
     }
     refresh();
@@ -417,7 +450,7 @@ export function startApp(view) {
   }
 
   session = createSession({
-    view, store: createStore(storage()), clearArea, onChange: refresh, say: sayInView, tell,
+    view, store: createStore(storage), clearArea, onChange: refresh, say: sayInView, tell,
     letGo: () => { letGo(); closeSheet(); },
   });
   refresh();
@@ -435,11 +468,16 @@ export function startApp(view) {
   });
   window.addEventListener('pageshow', comeBack); // also when the browser brings back a page it had put away
   // Another tab has saved. A hidden page waits until it is shown.
-  window.addEventListener('storage', () => { if (!document.hidden) session.catchUp(); });
+  window.addEventListener('storage', () => { if (!document.hidden) catchUp(); });
   canvas.addEventListener('webglcontextrestored', () => resized());
 
-  function comeBack() {
+  function catchUp() {
     session.catchUp();
+    housesScreen.refresh();
+  }
+
+  function comeBack() {
+    catchUp();
     loop.wake();
   }
 
@@ -453,13 +491,17 @@ export function startApp(view) {
 /** Turns off browser gestures that would fight with building. */
 function calmBrowser() {
   const stop = (e) => { if (e.cancelable) e.preventDefault(); };
+  const within = (e, selector) => e.target instanceof Element && e.target.closest(selector);
   const firm = { passive: false };
   // Safari's own pinch events; it zooms the page in spite of user-scalable=no.
   for (const type of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(type, stop, firm);
-  for (const type of ['contextmenu', 'selectstart', 'dragstart', 'dblclick']) document.addEventListener(type, stop);
+  for (const type of ['contextmenu', 'selectstart', 'dragstart', 'dblclick']) {
+    // A name being typed can be selected and pasted into.
+    document.addEventListener(type, (e) => { if (!within(e, 'input')) stop(e); });
+  }
   document.addEventListener('touchmove', (e) => {
-    const scrolls = e.target instanceof Element && e.target.closest('.scroll');
-    if (!scrolls || e.touches.length > 1) stop(e);
+    // In a name, a moving finger moves the cursor.
+    if (!within(e, '.scroll, input') || e.touches.length > 1) stop(e);
   }, firm);
   document.addEventListener('wheel', (e) => { if (e.ctrlKey) stop(e); }, firm);
 }

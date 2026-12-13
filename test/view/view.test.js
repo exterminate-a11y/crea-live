@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { addItem } from '../../src/model/house.js';
 import { createView } from '../../src/view/view.js';
 import { bigHouse } from './helpers.js';
 
@@ -120,35 +121,6 @@ test('the real renderer reports missing WebGL the same way', (t) => {
   assert.throws(() => createView(canvas), { code: 'NO_WEBGL' });
 });
 
-test('slow drawing makes the picture coarser step by step; a slow finger, hiccups and pauses do not', (t) => {
-  const { view, log, frame } = open(t);
-  let clock = 0;
-  t.mock.method(performance, 'now', () => clock);
-  frame();
-  view.setHouse(house);
-  frame();
-  // `cost` is how late the frame after a picture comes, `rest` the time until the finger moves again.
-  const move = (times, cost, rest = 0) => {
-    for (let i = 0; i < times; i++) {
-      view.panBy(1, 0);
-      frame();
-      clock += typeof cost === 'function' ? cost(i) : cost;
-      frame();
-      clock += rest;
-    }
-  };
-  move(100, 16, 120);
-  move(100, (i) => (i % 5 ? 16 : 200));
-  move(100, 33);
-  move(60, 5000);
-  assert.deepEqual(log.ratios, [2]);
-  move(36, 90); // the first of these share a sample with the quick frames before
-  assert.deepEqual(log.ratios, [2, 1.5]);
-  move(100, 90);
-  assert.deepEqual(log.ratios, [2, 1.5, 1]);
-  assert.deepEqual(log.sizes.at(-1), [375, 600, false]);
-});
-
 // Plays frames while busy: each number is how long a frame takes, in ms. The finger moves now and then.
 function play(t, { ratio = 3, document } = {}) {
   let clock = 0;
@@ -216,7 +188,8 @@ test('while busy, frames of a second and more count too, after four of them', (t
 
 test('while busy, frames of 41 to 500 ms that come after quick ones are noticed within four seconds', (t) => {
   let longest = 0;
-  for (let took = 41; took <= 500; took += 7) for (const quick of [8, 16, 33]) for (const ms of [1, 4 * quick, 500, 990, 1500]) {
+  // Among all lengths and numbers of quick frames, four very short ones make the wait longest.
+  for (const took of [...Array.from({ length: 66 }, (_, i) => 41 + i * 7), 487, 493]) for (const quick of [4, 8, 16, 33]) for (const ms of [1, 4 * quick, 500, 990, 1500]) {
     const { view, log, frames, wait } = play(t);
     view.setBusy(true);
     frames(steady(quick, ms));
@@ -225,7 +198,7 @@ test('while busy, frames of 41 to 500 ms that come after quick ones are noticed 
     assert.ok(waited <= 4000, `${took} ms after ${ms} ms of ${quick}`);
     longest = Math.max(longest, waited);
   }
-  assert.ok(longest > 3500, `the slowest cases are among these: ${longest}`);
+  assert.equal(longest, 8 * 493, 'the slowest case is among these');
 });
 
 test('while busy, quick frames, 30 a second and hiccups leave the picture alone', (t) => {
@@ -293,4 +266,130 @@ test('busy drawing stops while WebGL is lost and goes on afterwards', (t) => {
   for (let i = 0; i < 4; i++) frame();
   assert.equal(log.draws, draws + 4);
   for (const v of [null, undefined, 0, 1, '', 'yes']) assert.throws(() => view.setBusy(v), { code: 'BAD_INPUT' });
+});
+
+// Walks the way the touch controls do: their own loop asks for a frame after moving the walker, and
+// runs while the stick is held. Each number is how long a frame takes, in ms.
+function walking(t, options) {
+  const it = play(t, options);
+  it.view.setMode('walk');
+  it.frame(); it.frame();
+  let held = false, steps = 0, move = () => it.view.setWalker({ x: steps * 0.01, z: 1, yaw: 0, pitch: 0 });
+  const tick = () => { if (!held) return; steps++; move(); requestAnimationFrame(tick); };
+  const hold = () => { if (held) return; held = true; requestAnimationFrame(tick); };
+  return {
+    ...it, hold,
+    release() { held = false; },
+    moves(how) { move = () => how(steps); },
+    // One move with the stick: frames with it held, then a rest with only the frames still due.
+    push(list, rest = 0) { hold(); it.frames(list); held = false; it.frames([16, 16]); it.away(rest); },
+  };
+}
+
+test('steady slow frames while walking make the picture coarser within two seconds, one step at a time', (t) => {
+  for (const took of [41, 45, 60, 90, 150, 250, 400, 500]) {
+    const { view, log, frames, wait, hold } = walking(t);
+    hold();
+    assert.ok(wait(took) <= 2000 + took * 2, `${took} ms: ${log.ratios}`); // the first two frames only start the walk
+    assert.ok(wait(took) <= 2000, `${took} ms, second step`);
+    assert.deepEqual(log.ratios, [2, 1.5, 1]);
+    frames(steady(took, 10000));
+    assert.deepEqual(log.ratios, [2, 1.5, 1], 'no further');
+    view.setMode('build');
+  }
+});
+
+test('while walking, frames of a second and more count too', (t) => {
+  for (const took of [700, 1001, 1500, 4000]) {
+    const { wait, hold } = walking(t);
+    hold();
+    assert.equal(wait(took), took * 5);
+  }
+});
+
+test('walking frames that turn slow are noticed within four seconds', (t) => {
+  let longest = 0;
+  for (const took of [41, 50, 100, 300, 487, 493, 500]) for (const fast of [4, 16, 33]) for (const quick of [...Array.from({ length: 8 }, (_, i) => (i + 1) * fast), 500, 900, 990, 5000]) {
+    const { log, frames, wait, hold } = walking(t);
+    hold();
+    frames(steady(fast, quick));
+    assert.deepEqual(log.ratios, [2]);
+    const waited = wait(took);
+    assert.ok(waited <= 4000, `${took} ms after ${quick} ms of ${fast}`);
+    longest = Math.max(longest, waited);
+  }
+  assert.equal(longest, 8 * 493, 'the slowest case is among these');
+});
+
+test('a walk at full speed or at 30 frames a second, with hiccups, leaves the picture alone', (t) => {
+  for (const took of [8, 16, 1000 / 30, 40]) for (const hiccup of [took, 100, 700, 1500, 30000]) {
+    const { log, frames, hold } = walking(t);
+    hold();
+    frames([hiccup, ...Array.from({ length: 600 }, (_, i) => (i % 7 === 6 ? hiccup : took))]);
+    assert.deepEqual(log.ratios, [2], `${took} ms with ${hiccup} ms`);
+  }
+});
+
+test('rests between moves are not timed, and short slow moves add up', (t) => {
+  for (const rest of [0, 60, 300, 900, 5000]) {
+    const quick = walking(t);
+    for (let i = 0; i < 40; i++) quick.push(steady(16, 150), rest);
+    for (let i = 0; i < 40; i++) quick.push([16], rest); // a single step each
+    assert.deepEqual(quick.log.ratios, [2], `rests of ${rest} ms`);
+    const slow = walking(t);
+    for (let i = 0; i < 8 && slow.log.ratios.length < 2; i++) slow.push([90, 90, 90, 90, 90], rest);
+    assert.deepEqual(slow.log.ratios, [2, 1.5]);
+  }
+});
+
+test('pictures that come one at a time do not count, however late the next frame is', (t) => {
+  const { view, log, frame, away } = walking(t);
+  for (const late of [16, 90, 400, 5000]) for (let i = 0; i < 60; i++) {
+    view.setWalker({ x: i * 0.01, z: 1, yaw: 0, pitch: 0 });
+    frame();
+    away(late);
+    frame();
+    away(120);
+  }
+  assert.deepEqual(log.ratios, [2]);
+});
+
+test('moving pets and looking around count like walking', (t) => {
+  const home = addItem(house, 'dog', house.rooms[0].id);
+  for (const how of [
+    (view) => (i) => view.setPets([{ itemId: home.id, x: 1 + i * 0.01, z: 1, yaw: 0, moving: true }]),
+    (view) => (i) => view.setWalker({ x: 1, z: 1, yaw: i * 0.01, pitch: 0 }),
+  ]) {
+    const { view, log, wait, hold, moves } = walking(t);
+    view.setHouse(home.house);
+    moves(how(view));
+    hold();
+    assert.ok(wait(100) <= 2000);
+    assert.deepEqual(log.ratios, [2, 1.5]);
+  }
+});
+
+test('a visit to another app during a walk is not timed', (t) => {
+  for (const hidden of [300, 1200, 60000]) {
+    const document = Object.assign(new EventTarget(), { hidden: false });
+    const { log, frames, away, hold } = walking(t, { document });
+    const show = (on) => { document.hidden = !on; document.dispatchEvent(new Event('visibilitychange')); };
+    hold();
+    for (let i = 0; i < 20; i++) {
+      frames([16, 16, 200, 200]);
+      show(false);
+      away(hidden);
+      show(true);
+      frames([200, 200, 16, 16]);
+    }
+    // The visit itself is no slow picture that adds to the slow ones after it.
+    for (let i = 0; i < 5; i++) {
+      frames(steady(16, 1500));
+      show(false);
+      away(hidden);
+      show(true);
+      frames([600, 600, 600, ...steady(16, 1500)]);
+    }
+    assert.deepEqual(log.ratios, [2], `${hidden} ms away`);
+  }
 });

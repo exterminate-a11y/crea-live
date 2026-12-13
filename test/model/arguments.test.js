@@ -9,7 +9,7 @@ import { createStore } from '../../src/model/store.js';
 import { createPets } from '../../src/model/pets.js';
 import { buildWorld } from '../../src/model/walk.js';
 import { toJSON } from '../../src/model/save.js';
-import { randomHouse, random, plan } from './helpers.js';
+import { memory, randomHouse, random, plan } from './helpers.js';
 
 const folder = new URL('../../src/model/', import.meta.url);
 const good = randomHouse(random(2), 3, 6);
@@ -26,6 +26,7 @@ const BAD = [undefined, null, '', 0, -1, false, true, NaN, Infinity, -Infinity, 
 const none = () => false;
 const missing = (value) => value == null;
 const empty = (value) => value !== null && typeof value === 'object' && value !== hostile && Reflect.ownKeys(value).length === 0 && !Array.isArray(value);
+const filled = (value) => typeof value === 'string' && value !== '';
 const house = { ok: good, accepts: none };
 const roomId = { ok: good.rooms[0].id, accepts: none };
 const itemId = { ok: item.id, accepts: none };
@@ -39,6 +40,8 @@ const TABLE = {
   'catalog.js': { ROOM_TYPES: CONSTANT, ITEMS: CONSTANT, PAINTS: CONSTANT, PATTERNS: CONSTANT, GROUPS: CONSTANT, roomType: [named('kitchen')], itemKind: [named('bed')], paint: [named('red')], pattern: [named('dots')] },
   'house.js': {
     createHouse: [optional(options({ id: 'a', name: 'b' }))],
+    copyHouse: [house, optional({ ok: 'a', accepts: filled })],
+    renameHouse: [house, { ok: 'Villa', accepts: filled }],
     addRoom: [house, named('kitchen'), optional(roomId)],
     snapRoom: [house, roomId, number, number],
     moveRoom: [house, roomId, number, number],
@@ -60,7 +63,7 @@ const TABLE = {
   },
   'history.js': { createHistory: [house] },
   'save.js': { toJSON: [house], fromJSON: [named(toJSON(good))] },
-  'store.js': { createStore: [named({ getItem: () => null, setItem: () => {} })] },
+  'store.js': { createStore: [named(memory())] },
 };
 // Shared by the model files only; their callers pass checked values.
 const INTERNAL = ['core.js', 'errors.js'];
@@ -112,17 +115,31 @@ test('every export rejects bad arguments with a ModelError', async () => {
   }
 });
 
-test('history and store methods reject bad houses', () => {
+test('history and store methods reject bad arguments', () => {
   sweep('push', (next) => createHistory(good).push(next), [house]);
-  const storage = { data: null, getItem() { return this.data; }, setItem(key, value) { this.data = value; } };
-  for (const name of ['save', 'setAside']) sweep(name, (next) => createStore(storage)[name](next), [house]);
+  const id = { ok: good.id, accepts: filled };
+  const specs = { load: [], list: [], older: [], removed: [], restore: [], open: [id], remove: [id], save: [house], setAside: [house], add: [house], news: [house], rename: [id, { ok: 'Villa', accepts: filled }] };
+  assert.deepEqual(Object.keys(createStore(memory())).toSorted(), Object.keys(specs).toSorted());
+  for (const [name, spec] of Object.entries(specs)) sweep(name, (...args) => createStore(memory())[name](...args), spec);
+  for (const name of ['open', 'remove']) sweep(name, (...args) => createStore(memory())[name](...args), [{ ok: 'x'.repeat(100), accepts: filled }]);
+  assert.throws(() => createStore(memory()).open('x'.repeat(101)), (err) => err.code === 'bad-argument');
+});
+
+test('a store needs every storage method it uses', () => {
+  for (const name of ['getItem', 'setItem', 'removeItem', 'key', 'length']) {
+    const storage = { getItem: () => null, setItem() {}, removeItem() {}, key: () => null, length: 0 };
+    createStore(storage);
+    if (name !== 'length') assert.throws(() => createStore({ ...storage, [name]: 1 }), (err) => err.code === 'bad-argument', name);
+    delete storage[name];
+    assert.throws(() => createStore(storage), (err) => err.code === 'bad-argument', name);
+  }
 });
 
 test('every option rejects bad values, and null or undefined means not given', async () => {
   const { createHouse, resizeRoom, paintRoom, itemRect } = await import('../../src/model/house.js');
   const { step } = await import('../../src/model/walk.js');
   const id = good.rooms[0].id;
-  const text = { ok: 'a', accepts: (value) => missing(value) || (typeof value === 'string' && value !== '') };
+  const text = { ok: 'a', accepts: (value) => missing(value) || filled(value) };
   for (const key of ['id', 'name']) sweep(`createHouse ${key}`, (value) => createHouse({ [key]: value }), [text]);
   for (const key of ['x', 'z', 'w', 'd']) sweep(`resizeRoom ${key}`, (value) => resizeRoom(good, id, { [key]: value }), [optional(number)]);
   for (const key of ['wall', 'floor']) sweep(`paintRoom ${key}`, (value) => paintRoom(good, id, { [key]: value }), [optional(named('red'))]);

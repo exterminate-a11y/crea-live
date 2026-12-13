@@ -5,8 +5,8 @@
 
 /** How far a finger may wander, in CSS px, and still count as a tap. */
 export const TAP_SLOP = 12;
-/** How long a still finger must rest before it picks a thing up. */
-export const HOLD_MS = 320;
+/** How long a still finger must rest before it picks a thing up. People often rest about 300 ms before a swipe. */
+export const HOLD_MS = 450;
 
 const noop = () => {};
 

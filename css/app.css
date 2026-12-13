@@ -66,7 +66,7 @@ body {
   inset: 0;
   pointer-events: none;
 }
-#ui button, .sheet, .shade, .tray, .bar, .note { pointer-events: auto; }
+#ui button, .sheet, .shade, .tray, .bar, .houses, .note { pointer-events: auto; }
 
 .safe {
   position: absolute;
@@ -116,6 +116,14 @@ button {
   gap: var(--gap);
 }
 .top .go { margin-left: auto; }
+/* On narrow phones five buttons fit side by side when the warning one takes the word from the last. */
+@media (max-width: 399px), (orientation: landscape) and (max-height: 560px) and (max-width: 639px) {
+  .top { gap: 5px; }
+  .top .go { padding: 0 10px 0 8px; }
+}
+@media (max-width: 374px), (orientation: landscape) and (max-height: 560px) and (max-width: 639px) {
+  .warn:not([hidden]) ~ .go .words { display: none; }
+}
 .back {
   position: absolute;
   top: calc(var(--st) + var(--gap));
@@ -265,6 +273,94 @@ button {
 .card { flex-direction: column; min-height: 96px; padding: 8px 4px; touch-action: inherit; font-size: 15px; text-align: center; }
 .card .icon { font-size: 40px; }
 
+/* My houses */
+
+.houses {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: calc(var(--st) + var(--gap)) calc(var(--sr) + var(--gap)) 0 calc(var(--sl) + var(--gap));
+  background: #fff4d6;
+}
+.houses-head { flex: none; display: flex; align-items: center; gap: var(--gap); }
+.houses-title { flex: 1; margin: 0 0 0 4px; font-size: 24px; }
+.houses-body {
+  flex: 1;
+  min-height: 0;
+  margin: 0 -8px;
+  padding: var(--gap) 8px calc(var(--sb) + 16px);
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+.houses-body button { touch-action: pan-y; }
+.houses-words { margin: 0 4px; font-size: 17px; }
+.bring-back { width: 100%; margin-bottom: var(--gap); padding: 6px 16px; background: var(--leaf); color: #fff; font-size: 17px; }
+.bring-back .words, .house-name { min-width: 0; overflow-wrap: anywhere; }
+.house-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--gap); }
+.house-new { flex-direction: column; min-height: 120px; background: var(--coral); color: #fff; font-size: 17px; }
+.house-new .icon { font-size: 40px; }
+.house { display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 20px; background: var(--card); }
+.house.open { box-shadow: 0 0 0 4px var(--sea); }
+.house-main { flex: 1; flex-direction: column; justify-content: flex-start; gap: 4px; width: 100%; border-radius: 14px; background: none; box-shadow: none; }
+.plan {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-content: center;
+  overflow: hidden;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  border-radius: 14px;
+  background: #b9dd9a;
+}
+.plan-room { position: absolute; border: 2px solid var(--ink); }
+.house-name { max-width: 100%; margin: 0; font-size: 17px; text-align: center; }
+.house-here { padding: 2px 10px; border-radius: 10px; background: var(--sea); color: #fff; font-size: 14px; }
+.house-problem { font-size: 14px; }
+.house-tools { display: flex; justify-content: space-between; }
+
+/* For the parent, below everything that is for the child. */
+.home-first { margin-top: 20px; font-size: 15px; text-align: center; }
+.grown-ups { margin: 20px auto 0; padding: 0 16px; font-size: 15px; }
+.copies { display: grid; gap: 10px; max-width: 480px; margin: 0 auto; }
+.copy-open, .copy-save { width: 100%; padding: 6px 16px; font-size: 17px; }
+.copy-open { background: var(--sea); color: #fff; }
+.copy-save { justify-content: flex-start; text-align: left; }
+.copy-save .words, .older .words { min-width: 0; overflow-wrap: anywhere; }
+.older-title { margin: 20px 4px 0; font-size: 20px; }
+.older { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 2px 12px; width: 100%; padding: 6px 12px; font-size: 17px; text-align: left; }
+.older .plan { grid-row: 1 / span 2; width: 72px; }
+.older-size { font-size: 14px; }
+
+.ask { display: grid; justify-items: center; gap: 10px; max-width: 360px; margin: 0 auto; }
+.ask .plan { width: 160px; }
+.ask .house-name { font-size: 20px; }
+.keep { width: 100%; min-height: 64px; background: var(--leaf); color: #fff; font-size: 20px; }
+.really { margin-top: var(--gap); padding: 0 16px; color: #b3202c; }
+
+/* At the top of the screen, so that a keyboard does not cover it. */
+.name-form { display: flex; gap: var(--gap); }
+/* Safari takes no typing where selecting is off, and zooms in on text under 16px. */
+.name-input {
+  flex: 1;
+  min-width: 0;
+  height: var(--btn);
+  margin: 0;
+  padding: 0 12px;
+  border: 3px solid var(--sea);
+  border-radius: 16px;
+  outline: none;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 20px;
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.name-ok { padding: 0 14px; background: var(--leaf); color: #fff; }
+
 /* Messages */
 
 .toast {
@@ -284,6 +380,15 @@ button {
   transition: opacity 0.15s, transform 0.15s;
 }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
+/* Beside the cross of My houses, so that it covers nothing there that is for reading or typing. */
+#ui .houses:not([hidden]) ~ .toast {
+  top: calc(var(--st) + var(--gap) + 5px);
+  right: calc(var(--sr) + var(--gap) + var(--btn) + var(--gap));
+  bottom: auto;
+  left: auto;
+  max-width: calc(100% - var(--sl) - var(--sr) - var(--btn) - 3 * var(--gap));
+  transform: none;
+}
 /* Used when the buttons around the selection are near the top. */
 .toast.low { top: auto; bottom: calc(var(--bar) + var(--sb) + 14px); }
 [data-tool="paint"] .toast.low { bottom: calc(var(--bar) + var(--tray) + var(--sb) + 14px); }
@@ -383,6 +488,20 @@ button {
   .tabs { flex: 1; }
   .close { position: static; margin-left: auto; }
   .toast.low, [data-tool="paint"] .toast.low { bottom: calc(var(--sb) + 14px); }
+  /* Below the top row, with lines long enough for every message to fit there: ⚠️ is what some are about. */
+  .note {
+    inset: calc(var(--st) + var(--btn) + 2 * var(--gap)) calc(var(--sr) + var(--gap)) calc(var(--sb) + var(--gap)) calc(var(--sl) + var(--gap));
+    width: auto;
+    max-width: 540px;
+    height: fit-content;
+    max-height: 100%;
+    margin: auto;
+    padding: 16px 20px;
+    overflow-y: auto;
+    transform: none;
+  }
+  .ask { grid-template-columns: 180px minmax(0, 1fr); max-width: 600px; }
+  .ask .plan { grid-row: 1 / span 5; align-self: start; width: 180px; }
   .start { right: calc(var(--bar) + var(--sr) + 14px); bottom: calc(var(--sb) + 14px); border-radius: 20px 4px 20px 20px; }
 }
 

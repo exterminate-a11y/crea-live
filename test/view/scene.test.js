@@ -411,3 +411,85 @@ test('a small thing between big ones can be picked, and the chosen thing comes f
   s.setSelection({ itemId: 'i4' });
   assert.equal(at(0.5, 3.1), 'i4');
 });
+
+// A room with items given as [id, kind, x, z], and what a tap at a place in it gives.
+function tapping(...list) {
+  const h = {
+    version: 2, id: 'h', name: 'H', nextId: 20,
+    rooms: [{ id: 'r1', type: 'living', x: 0, z: 0, w: 9, d: 8, wall: 'mint', floor: 'wood', wallPattern: 'plain', floorPattern: 'plain' }],
+    items: list.map(([id, kind, x, z]) => ({ id, kind, roomId: 'r1', x, z, rot: 0 })),
+  };
+  const view = open(h);
+  return { view, at: (x, z) => { const p = view.toScreen(x, z); return view.pick(p.x, p.y); } };
+}
+const covers = (big, small) => big.w >= small.w && big.d >= small.d;
+
+test('a rug that is fully covered is in the stack, below what stands on it', () => {
+  const pairs = ITEMS.filter((i) => i.flat).flatMap((rug) => ITEMS.filter((i) => !i.flat && covers(i, rug)).map((top) => [rug.kind, top.kind]));
+  assert.ok(pairs.length > 0);
+  for (const [rug, top] of pairs) for (const list of [[['i1', rug, 4, 4], ['i2', top, 4, 4]], [['i2', top, 4, 4], ['i1', rug, 4, 4]]]) {
+    const { view, at } = tapping(...list);
+    assert.deepEqual(at(4, 4).stack, ['i2', 'i1'], `${top} on ${rug}`);
+    assert.equal(at(4, 4).itemId, 'i2');
+    view.setSelection({ itemId: 'i1' });
+    assert.deepEqual([at(4, 4).itemId, at(4, 4).stack], ['i1', ['i2', 'i1']]);
+  }
+});
+
+test('the stack leaves out things beside the finger when something is under it', () => {
+  // Two lamps with a gap between them, on the floor and then on a rug.
+  const bare = tapping(['i1', 'lamp', 3, 4], ['i2', 'lamp', 4, 4]);
+  const x1 = 3 + ITEMS.find((i) => i.kind === 'lamp').w / 2;
+  assert.deepEqual(bare.at(3, 4).stack, ['i1'], 'one is under the finger');
+  assert.deepEqual(bare.at(x1 + 0.2, 4).stack, ['i1', 'i2'], 'neither is, the nearer one first');
+  assert.ok(4 - x1 > 0.4, 'there is a gap');
+  // With a rug under the finger the lamp just beside it is still the one that is meant, and the only
+  // other thing in the stack.
+  const rugs = tapping(['i3', 'rug', 3.5, 4], ['i1', 'lamp', 3, 4], ['i2', 'lamp', 4, 4]);
+  const x = x1 + 0.15;
+  assert.equal(rugs.at(x, 4).itemId, 'i1');
+  assert.deepEqual(rugs.at(x, 4).stack, ['i1', 'i3']);
+  rugs.view.setSelection({ itemId: 'i3' });
+  assert.deepEqual([rugs.at(x, 4).itemId, rugs.at(x, 4).stack], ['i3', ['i1', 'i3']], 'the lamp can be reached again');
+  rugs.view.setSelection({ itemId: 'i2' });
+  assert.equal(rugs.at(x, 4).itemId, 'i2', 'a chosen thing beside the finger is meant');
+  assert.deepEqual(rugs.at(x, 4).stack, ['i1', 'i3', 'i2'], 'so it is in the stack');
+});
+
+test('everywhere in a full house the stack holds what was hit, in the same order for any selection', () => {
+  const full = bigHouse(6, 45), view = open(full);
+  view.setSelection(null);
+  let deep = 0, none = 0;
+  const under = (at, item) => { const r = itemRect(full, item), h = ITEMS.find((i) => i.kind === item.kind).h; return at.x >= r.x0 && at.x <= r.x1 && at.z <= r.z1 && at.z >= r.z0 - (h * Math.cos((62 * Math.PI) / 180)) / Math.sin((62 * Math.PI) / 180); };
+  for (let px = 3; px < 375; px += 12) for (let py = 90; py < 580; py += 12) {
+    view.setSelection(null);
+    const hit = view.pick(px, py), touched = full.items.filter((i) => under(hit, i)).map((i) => i.id);
+    if (!hit.itemId) {
+      assert.ok(!('stack' in hit) && !touched.length);
+      none++;
+      continue;
+    }
+    assert.equal(hit.stack[0], hit.itemId, 'what a first tap takes');
+    assert.equal(new Set(hit.stack).size, hit.stack.length);
+    assert.ok(touched.every((id) => hit.stack.includes(id)), 'everything under the finger');
+    if (touched.length) assert.ok(hit.stack.slice(1).every((id) => touched.includes(id)), 'and nothing beside it');
+    if (hit.stack.length > 1) deep++;
+    // Taps that step through the stack reach each thing in turn and come back to the first.
+    const reached = [];
+    for (let k = 0; k < hit.stack.length; k++) {
+      view.setSelection({ itemId: hit.stack[k] });
+      const again = view.pick(px, py);
+      assert.deepEqual(again.stack, hit.stack);
+      reached.push(again.itemId);
+    }
+    assert.deepEqual(reached, hit.stack);
+    // Anything else chosen changes the stack only by being in it.
+    for (const { id } of full.items) {
+      view.setSelection({ itemId: id });
+      const other = view.pick(px, py);
+      assert.ok(other.stack.includes(other.itemId));
+      assert.deepEqual(other.stack.filter((i) => i !== id || hit.stack.includes(i)), hit.stack);
+    }
+  }
+  assert.ok(deep > 20 && none > 100, `${deep} with more than one, ${none} empty`);
+});

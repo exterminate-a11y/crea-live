@@ -21,6 +21,9 @@ const SINK = 0.05; // walls reach below the floor and above the ceiling, so no l
 const REPEAT = WALL_H / 4; // one row of wall pattern; a low wall shows one whole row
 export const FRAME_W = 0.07; // door frames lie over the edge of the wall around them ...
 export const FRAME_T = 0.02; // ... and stand out this far from it
+// In walk mode walls end halfway under the frame. Ending right at the opening, their edge would lie in
+// the surface of the frame's inside, and rounding would let the wall's colour through in a thin line.
+const TUCK = FRAME_W / 2;
 
 const plain = createPaint();
 let patterned = null;
@@ -105,7 +108,7 @@ export function roomGeometry({ w, d }, solids, look, mode, light = null) {
   const shade = (y) => color(look.wall, paper.gain * (y >= top ? 1 : round(0.86 + (0.14 * Math.max(y, 0)) / top)));
   // Plain paper in daylight has nothing to show between its ends.
   const whole = paper.plain && !light;
-  const rows = cuts(walk ? [SKIRT, ...(whole ? [] : [REPEAT, REPEAT * 2, REPEAT * 3]), DOOR_H, DOOR_H + FRAME_W, WALL_H, top] : [-SINK, top]);
+  const rows = cuts(walk ? [SKIRT, ...(whole ? [] : [REPEAT, REPEAT * 2, REPEAT * 3]), DOOR_H + TUCK, WALL_H, top] : [-SINK, top]);
 
   for (const [name, side] of Object.entries(SIDES)) {
     const length = side.length(w, d), at = side.at(w, d), outward = side.inward.map((v) => -v), back = side.along.map((v) => -v);
@@ -115,16 +118,17 @@ export function roomGeometry({ w, d }, solids, look, mode, light = null) {
     // The side of a door opening, from depth v0 to v1.
     const post = (u, v0, v1, y0, y1, facing) => face([at(u, v0, y0), at(u, v1, y0), at(u, v1, y1), at(u, v0, y1)], facing, trim);
     const solid = solids[name], gaps = pairs(solid).map(([p, q]) => [p[1], q[0]]);
+    const holes = walk ? gaps.map(([p, q]) => [p - TUCK, q + TUCK]) : gaps;
 
     // The painted side. The pattern is stretched a little so a whole number of repeats fits the wall.
     const inner = length - t * 2, repeats = Math.round(inner / REPEAT), wide = inner / repeats;
-    const columns = cuts([t, length - t, ...gaps.flat(), ...(whole ? [] : Array.from({ length: repeats }, (_, i) => t + i * wide))]);
+    const columns = cuts([t, length - t, ...holes.flat(), ...(whole ? [] : Array.from({ length: repeats }, (_, i) => t + i * wide))]);
     for (const [a, b] of pairs(columns)) {
-      const middle = (a + b) / 2, inDoor = gaps.some(([p, q]) => middle > p && middle < q);
+      const middle = (a + b) / 2, inDoor = holes.some(([p, q]) => middle > p && middle < q);
       if (inDoor && !walk) continue;
       const repeat = Math.floor((middle - t) / wide);
       for (const [y0, y1] of pairs(rows)) {
-        if (inDoor && y1 <= DOOR_H) continue;
+        if (inDoor && y1 <= round(DOOR_H + TUCK)) continue;
         const row = Math.min(3, Math.max(0, Math.floor((y0 + y1) / 2 / REPEAT)));
         const place = (u, y) => paper.uv((u - t) / wide - repeat, y / REPEAT - row);
         face([at(a, t, y0), at(b, t, y0), at(b, t, y1), at(a, t, y1)], side.inward,

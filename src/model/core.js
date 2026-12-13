@@ -5,6 +5,9 @@ import { roomType, itemKind, paint, pattern } from './catalog.js';
 export const VERSION = 2;
 export const MIN_SIZE = 3;
 export const MAX_SIZE = 12;
+/** In UTF-16 units. A character on the screen can take many of them, so this is far above the limit for players. */
+export const MAX_NAME = 500;
+export const MAX_ID = 100;
 /** Rooms stay within this many cells of the origin. */
 export const LIMIT = 200;
 
@@ -131,18 +134,17 @@ export function readHouse(data, code) {
   return guard(code, 'The house', () => {
     const { version, id, name, nextId, rooms, items } = object(data, 'The house', code);
     if (version !== VERSION) fail(code, `The house must have version ${VERSION}`);
-    checkText(id, 'The house id', 100, code);
-    checkText(name, 'The house name', 100, code);
+    checkText(id, 'The house id', MAX_ID, code);
+    checkText(name, 'The house name', MAX_NAME, code);
     checkInteger(nextId, 'nextId', 1, Number.MAX_SAFE_INTEGER, code);
     if (!Array.isArray(rooms) || !Array.isArray(items)) fail(code, 'rooms and items must be lists');
 
     const byId = new Map();
+    const cells = new Map();
     const cleanRooms = Array.from(rooms, (entry) => {
       const room = readRoom(entry, nextId, code);
-      for (const other of byId.values()) {
-        if (other.id === room.id) fail(code, `Room ${room.id} appears twice`);
-        if (overlaps(roomRect(room), roomRect(other))) fail(code, `Rooms ${other.id} and ${room.id} overlap`);
-      }
+      if (byId.has(room.id)) fail(code, `Room ${room.id} appears twice`);
+      claimCells(room, cells, code);
       byId.set(room.id, room);
       return room;
     });
@@ -165,6 +167,20 @@ export function readHouse(data, code) {
     });
     return seal({ version, id, name, nextId, rooms: cleanRooms, items: cleanItems });
   });
+}
+
+/**
+ * Notes which room each cell belongs to; two rooms on one cell overlap. Comparing all rooms with
+ * each other would take seconds for a made-up file with thousands of them.
+ */
+function claimCells(room, cells, code) {
+  for (let x = room.x; x < room.x + room.w; x++) {
+    for (let z = room.z; z < room.z + room.d; z++) {
+      const cell = x * 2 * LIMIT + z;
+      if (cells.has(cell)) fail(code, `Rooms ${cells.get(cell)} and ${room.id} overlap`);
+      cells.set(cell, room.id);
+    }
+  }
 }
 
 function object(value, what, code) {
