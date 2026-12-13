@@ -648,3 +648,39 @@ test('dragging in a mansion fits easily in a frame', () => {
   // Generous, so that a busy computer does not fail it; typical times are well under 1 ms.
   assert.ok((performance.now() - start) / 400 < 8);
 });
+
+test('addRoom without `near` makes a compact house and keeps new doorways out of furniture, whatever rugs lie there', () => {
+  const orders = (list) => (list.length < 2 ? [list] : list.flatMap((t, i) => orders(list.toSpliced(i, 1)).map((rest) => [t, ...rest])));
+  const types = ROOM_TYPES.map((t) => t.id);
+  for (const list of orders(types)) {
+    const [w, d] = sizeOf(list.reduce((house, type) => h.addRoom(house, type).house, h.createHouse()));
+    assert.ok(Math.max(w, d) <= 1.35 * Math.min(w, d), `${list} is ${w} by ${d}`);
+  }
+  const strip = plan([[0, 0, 6, 6], [6, 0, 6, 6], [12, 0, 6, 6]]);
+  assert.equal(sizeOf(h.addRoom(strip, 'bedroom').house)[0], 18);
+  for (const { w, d } of ROOM_TYPES) for (const { id: type } of ROOM_TYPES) {
+    const bare = h.addRoom(plan([[0, 0, w, d]]), type).house;
+    const [door] = doors(bare);
+    const [x, z] = door.axis === 'x' ? [door.x, door.z === 0 ? 0.5 : d - 0.5] : [door.x === 0 ? 0.5 : w - 0.5, door.z];
+    const added = h.addRoom(plan([[0, 0, w, d]], [['lamp', 1, x, z]]), type).house;
+    assert.ok(!inDoorway(added, { id: 'i101', kind: 'lamp', roomId: 'r1', x, z, rot: 0 }), `${type} beside ${w} by ${d}`);
+    const rug = h.addItem(plan([[0, 0, w, d]]), 'rug', 'r1', door.x, door.z).house;
+    const withRug = h.addRoom(rug, type).house;
+    assert.deepEqual([withRug.rooms[1].x, withRug.rooms[1].z], [bare.rooms[1].x, bare.rooms[1].z]);
+  }
+});
+
+test('of equally compact spots addRoom takes the one closest to `near`, and stays compact when `near` is walled in', () => {
+  const tall = plan([[0, 0, 6, 12], [0, 12, 6, 12], [6, 0, 6, 6]]);
+  const { house } = h.addRoom(tall, 'bedroom', 'r2');
+  assert.deepEqual([house.rooms.at(-1).x, house.rooms.at(-1).z], [6, 15]);
+  const ring = plan([[0, 0, 3, 3], [-3, -3, 9, 3], [-3, 3, 9, 3], [-3, 0, 3, 3], [3, 0, 3, 3], [6, -3, 12, 9]]);
+  assert.equal(sizeOf(h.addRoom(ring, 'bedroom', 'r1').house)[0], 21);
+});
+
+test('resizing a room up to another one leaves rugs in the new doorway', () => {
+  const house = plan([[0, 0, 5, 5], [7, 0, 5, 5]], [['roundrug', 2, 1, 2.5]]);
+  const joined = h.resizeRoom(house, 'r1', { w: 7 });
+  assert.equal(doors(joined).length, 1);
+  assert.deepEqual(joined.items, house.items);
+});

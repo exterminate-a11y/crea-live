@@ -267,3 +267,13 @@ test('patterns add no meshes', () => {
   for (const r of house.rooms) house = paintRoom(house, r.id, { wallPattern: 'stars', floorPattern: 'dots' });
   assert.equal(visibleMeshes(open(house).scene).length, before);
 });
+
+test('a finger just beside a thing on a rug means that thing, and further away the rug', () => {
+  const rug = put(bare, 'dance', bare.rooms[0], 3, 3), top = put(rug.house, 'armchair', bare.rooms[0], 3, 3);
+  const view = open(top.house, 'build');
+  const r = itemRect(top.house, top.house.items.find((i) => i.id === top.id));
+  const slack = Math.min(14 / view.buildScale(), 0.45);
+  const at = (x) => { const p = view.toScreen(x, (r.z0 + r.z1) / 2); return view.pick(p.x, p.y).itemId; };
+  assert.equal(at(r.x1 + slack * 0.4), top.id);
+  assert.equal(at(r.x1 + slack * 0.6), rug.id);
+});
