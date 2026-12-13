@@ -1,17 +1,21 @@
 // Builds the buttons and connects the browser to the app state. All DOM code lives here.
 
-import { ROOM_TYPES, ITEMS, PAINTS } from '../model/catalog.js';
+import { ROOM_TYPES, ITEMS, GROUPS, PAINTS, PATTERNS } from '../model/catalog.js';
 import { createStore } from '../model/store.js';
 import { createView } from '../view/view.js';
 import { createSession } from './session.js';
 import { createGestures } from './gestures.js';
 import { createWalkInput } from './walkinput.js';
 import { createLoop } from './loop.js';
+import { groupFor } from './groups.js';
 import { roomButtons, itemButtons, toastGoesLow } from './overlay.js';
 import { WORDS } from './words.js';
 
 const LOCK_MS = 350; // ignores the second half of an excited double tap after the screen changes
+const REPEAT_MS = 700; // a swatch tapped again within this time stays chosen
 const TEXT = '︎'; // asks for a plain arrow instead of an emoji one
+
+const MOTIFS = { stars: '★' + TEXT, hearts: '♥' + TEXT }; // patterns drawn with a letter; the others are in the stylesheet
 
 const body = document.body;
 const canvas = document.getElementById('view');
@@ -34,6 +38,33 @@ function button(className, icon, label, click, words) {
   b.append(el('span', 'icon', { text: icon, 'aria-hidden': 'true' }));
   if (words) b.append(el('span', 'words', { text: words }));
   return b;
+}
+
+/** Is a #rrggbb color so dark that marks on it have to be lighter? */
+function isDark(color) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  return r * 0.3 + g * 0.6 + b * 0.1 < 90;
+}
+
+/**
+ * Like a click, but also while another finger is on the glass: browsers make no click then, and the
+ * walk buttons have to work with a thumb on the joystick.
+ */
+function onTap(node, act) {
+  let from = null;
+  let doneAt = -Infinity;
+  node.addEventListener('pointerdown', (e) => { from = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
+  node.addEventListener('pointercancel', () => { from = null; });
+  node.addEventListener('pointerup', (e) => {
+    const near = from?.id === e.pointerId && Math.hypot(e.clientX - from.x, e.clientY - from.y) < 28;
+    from = null;
+    if (!near) return;
+    doneAt = performance.now();
+    act();
+  });
+  node.addEventListener('click', () => {
+    if (performance.now() - doneAt > REPEAT_MS) act();
+  });
 }
 
 // --- messages ---
@@ -107,20 +138,37 @@ export function startApp(view) {
   const add = button('add', '➕', 'Add a room', press(() => openSheet(session.state.tool)), 'Add');
   const bar = el('nav', 'bar', { 'aria-label': 'Tools' }, tools.rooms, tools.stuff, tools.paint, add);
 
-  // Paint tray
+  // Paint tray. Tapping a chosen swatch again puts it back; a quick double tap does not count as that.
+  let pickedAt = -Infinity;
+  const toggler = (key, set, id) => press(() => {
+    const again = session.state[key] === id;
+    if (again && performance.now() - pickedAt < REPEAT_MS) return;
+    pickedAt = performance.now();
+    set(again ? null : id);
+  });
   const parts = {
     wall: button('part', '🧱', 'Paint walls', press(() => session.setPart('wall')), 'Walls'),
     floor: button('part', '🟫', 'Paint floor', press(() => session.setPart('floor')), 'Floor'),
   };
   const swatches = new Map();
-  const row = el('div', 'swatches scroll');
+  const row = el('div', 'swatches scroll', { role: 'group', 'aria-label': 'Colors' });
   for (const p of PAINTS) {
-    const b = el('button', 'swatch', { type: 'button', 'aria-label': p.label, click: press(() => session.setPaint(p.id)) });
+    const b = el('button', 'swatch', { type: 'button', 'aria-label': p.label, click: toggler('paintId', (id) => session.setPaint(id), p.id) });
     b.style.backgroundColor = p.color;
     swatches.set(p.id, b);
     row.append(b);
   }
-  const tray = el('div', 'tray', { role: 'group', 'aria-label': 'Colors' }, el('div', 'parts', {}, parts.wall, parts.floor), row);
+  const chips = new Map();
+  const patternRow = el('div', 'patterns scroll', { role: 'group', 'aria-label': 'Patterns' });
+  for (const p of PATTERNS) {
+    const b = el('button', `swatch chip pattern-${p.id}`, {
+      type: 'button', 'aria-label': p.label, click: toggler('patternId', (id) => session.setPattern(id), p.id),
+    }, el('span', 'motif', { text: (MOTIFS[p.id] ?? '').repeat(4), 'aria-hidden': 'true' }));
+    chips.set(p.id, b);
+    patternRow.append(b);
+  }
+  const tray = el('div', 'tray', { role: 'group', 'aria-label': 'Painting' },
+    el('div', 'parts', {}, parts.wall, parts.floor), row, patternRow);
 
   // Buttons that float around the selection
   const bin = button('float bin', '🗑️', 'Delete', press(() => session.removeSelected()));
@@ -140,20 +188,26 @@ export function startApp(view) {
 
   // Card sheets
   const cards = el('div', 'cards scroll');
+  const roomGroups = new Map(); // room id -> the group last used for it
+  const tabs = new Map(GROUPS.map((g) => [g.id, button('tab', g.icon, `${g.label} furniture`, press(() => showGroup(g.id)), g.label)]));
+  const tabRow = el('div', 'tabs scroll', { role: 'group', 'aria-label': 'Kinds of furniture' }, ...tabs.values());
   const sheet = el('section', 'sheet', { 'aria-label': 'Pick one' },
-    button('round close', '✕', 'Close', () => closeSheet()), cards);
+    el('div', 'head', {}, tabRow, button('round close', '✕', 'Close', () => closeSheet())), cards);
   const shade = el('div', 'shade', { hidden: '', click: () => closeSheet() });
   sheet.hidden = true;
 
   // Walk controls
-  const back = button('go back', '🔨', 'Back to building', press(() => { session.exitWalk(); lock(); }), 'Build');
+  const back = button('go back', '🔨', 'Back to building', () => {}, 'Build');
+  onTap(back, press(() => { session.exitWalk(); lock(); }));
+  const timeBtn = button('time', '🌙', 'Make it night', () => {});
+  onTap(timeBtn, () => { if (performance.now() >= lockUntil) session.toggleTime(); });
   const knob = el('div', 'knob');
   const stick = el('div', 'stick', { 'aria-hidden': 'true' }, knob);
 
   const startHint = el('div', 'start', { text: WORDS.start });
   const safe = el('div', 'safe', { 'aria-hidden': 'true' });
 
-  ui.append(safe, ...Object.values(floats), top, startHint, tray, bar, shade, sheet, stick, back, toast, note);
+  ui.append(safe, ...Object.values(floats), top, startHint, tray, bar, shade, sheet, stick, timeBtn, back, toast, note);
 
   function sayInView(text) {
     toastPlaced = false;
@@ -247,9 +301,10 @@ export function startApp(view) {
   function frame(seconds) {
     const walking = session.state.mode === 'walk';
     if (walking && walkInput.moving) session.walk(walkInput.vector, seconds);
+    if (walking) session.movePets(seconds);
     if (!walking) placeFloats();
     view.render();
-    return walking && walkInput.moving;
+    return walking && !document.hidden && (walkInput.moving || session.state.hasPets);
   }
 
   function placeFloats() {
@@ -271,7 +326,7 @@ export function startApp(view) {
     loop.wake();
     if (!session) return;
     const s = session.state;
-    const key = JSON.stringify([s.mode, s.tool, s.paintId, s.part, s.saveOk, s.canUndo, s.canRedo, s.empty]);
+    const key = JSON.stringify([s.mode, s.tool, s.paintId, s.patternId, s.part, s.time, s.saveOk, s.canUndo, s.canRedo, s.empty]);
     if (key === shown) return;
     shown = key;
     body.dataset.mode = s.mode;
@@ -280,7 +335,7 @@ export function startApp(view) {
     // Done with `hidden` and not in the stylesheet, so that build buttons are gone while walking in any case.
     const walking = s.mode === 'walk';
     for (const node of [top, bar, tray]) node.hidden = walking;
-    for (const node of [stick, back]) node.hidden = !walking;
+    for (const node of [stick, timeBtn, back]) node.hidden = !walking;
     if (walking) for (const node of Object.values(floats)) node.hidden = true;
     undo.disabled = !s.canUndo;
     redo.disabled = !s.canRedo;
@@ -288,6 +343,15 @@ export function startApp(view) {
     for (const [name, b] of Object.entries(tools)) b.setAttribute('aria-pressed', String(name === s.tool));
     for (const [name, b] of Object.entries(parts)) b.setAttribute('aria-pressed', String(name === s.part));
     for (const [id, b] of swatches) b.setAttribute('aria-pressed', String(id === s.paintId));
+    for (const [id, b] of chips) b.setAttribute('aria-pressed', String(id === s.patternId));
+    // The pattern chips wear the chosen color, so they show what a tap on a room will give.
+    const { color } = PAINTS.find((p) => p.id === s.paintId) ?? { color: '#fffdf7' };
+    tray.style.setProperty('--paint', color);
+    tray.style.setProperty('--mark', isDark(color) ? 'rgb(255 255 255 / 45%)' : 'rgb(0 0 0 / 32%)');
+    const night = s.time === 'night';
+    timeBtn.setAttribute('aria-label', night ? 'Make it day' : 'Make it night');
+    timeBtn.children[0].textContent = night ? '☀️' : '🌙';
+    timeBtn.classList.toggle('night', night);
     add.setAttribute('aria-label', s.tool === 'stuff' ? 'Add furniture' : 'Add a room');
     add.classList.toggle('pulse', s.empty);
     startHint.hidden = walking || !s.empty;
@@ -301,15 +365,23 @@ export function startApp(view) {
   }
 
   function openSheet(kind) {
-    cards.replaceChildren();
-    if (kind === 'stuff' && !session.state.empty) {
-      for (const it of ITEMS) cards.append(card(it, () => session.addItem(it.kind)));
-    } else {
+    const room = kind === 'stuff' ? session.targetRoom() : null;
+    tabRow.hidden = !room;
+    if (room) showGroup(groupFor(room, roomGroups));
+    else {
+      cards.replaceChildren();
       if (kind === 'stuff') sayInView(WORDS.roomFirst);
       for (const r of ROOM_TYPES) cards.append(card(r, () => session.addRoom(r.id)));
     }
     sheet.hidden = false;
     shade.hidden = false;
+    cards.scrollTop = 0;
+  }
+
+  function showGroup(id) {
+    roomGroups.set(session.targetRoom().id, id);
+    for (const [name, b] of tabs) b.setAttribute('aria-pressed', String(name === id));
+    cards.replaceChildren(...ITEMS.filter((it) => it.group === id).map((it) => card(it, () => session.addItem(it.kind))));
     cards.scrollTop = 0;
   }
 

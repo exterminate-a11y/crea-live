@@ -5,9 +5,11 @@ import * as model from '../model/house.js';
 import { groups } from '../model/layout.js';
 import { createHistory } from '../model/history.js';
 import { startWalk, buildWorld, step } from '../model/walk.js';
+import { createPets, stepPets } from '../model/pets.js';
+import { itemKind } from '../model/catalog.js';
 import { ModelError } from '../model/errors.js';
 import { screenRect, mostVisible } from './overlay.js';
-import { walkDelta, turn } from './walkinput.js';
+import { walkDelta, turn, capped } from './walkinput.js';
 import { WORDS } from './words.js';
 
 const HINT_LIMIT = 2;
@@ -35,11 +37,14 @@ export function createSession({
   let mode = 'build';
   let tool = 'rooms'; // rooms | stuff | paint
   let sel = null; // { roomId } | { itemId } | null
-  let paintId = null;
+  let paintId = null; // null: leave the color as it is
+  let patternId = null; // null: leave the pattern as it is
   let part = 'wall'; // wall | floor
   let drag = null; // { kind, id, dx, dz, next, ... }
   let walker = null;
   let world = null;
+  let pets = null; // state for stepPets while walking, when the house has pets
+  let time = 'day'; // day | night
   let unsaved = false;
   let saveOk = true;
   let frozen = false; // true: leave the stored house alone
@@ -180,6 +185,12 @@ export function createSession({
 
   const canHold = (t) => mode === 'build' && tool === 'rooms' && !t.handle && !!t.roomId && t.roomId !== sel?.roomId;
 
+  /** Starts or ends a drag; the view draws every frame in between. */
+  function setDrag(next) {
+    if (!drag !== !next) view.setBusy(!!next);
+    drag = next;
+  }
+
   function dragStart({ target, x, y }) {
     dragCancel();
     if (mode !== 'build') return;
@@ -192,15 +203,15 @@ export function createSession({
       const edge = ends[handle];
       const far = ends[{ n: 's', s: 'n', w: 'e', e: 'w' }[handle]];
       const sideways = handle === 'w' || handle === 'e';
-      drag = { kind: 'size', id: room.id, sideways, edge, far, off: edge - (sideways ? at.x : at.z), to: edge, next: null };
+      setDrag({ kind: 'size', id: room.id, sideways, edge, far, off: edge - (sideways ? at.x : at.z), to: edge, next: null });
     } else if (tool === 'stuff') {
       const c = itemCentre(house(), target.itemId);
-      drag = { kind: 'item', id: target.itemId, dx: c.x - at.x, dz: c.z - at.z, next: null };
+      setDrag({ kind: 'item', id: target.itemId, dx: c.x - at.x, dz: c.z - at.z, next: null });
       select({ itemId: target.itemId });
     } else {
       const room = byId(house().rooms, target.roomId);
       if (!room) return;
-      drag = { kind: 'room', id: room.id, dx: room.x - at.x, dz: room.z - at.z, next: null };
+      setDrag({ kind: 'room', id: room.id, dx: room.x - at.x, dz: room.z - at.z, next: null });
     }
     onChange();
   }
@@ -257,7 +268,7 @@ export function createSession({
   function dragEnd() {
     if (!drag) return;
     const { next, blocked } = drag;
-    drag = null;
+    setDrag(null);
     view.preview(null);
     if (next) commit(next);
     else {
@@ -268,7 +279,7 @@ export function createSession({
 
   function dragCancel() {
     if (!drag) return;
-    drag = null;
+    setDrag(null);
     view.preview(null);
     show();
   }
@@ -369,11 +380,11 @@ export function createSession({
       if (house().rooms.length === 0) say(WORDS.roomFirst);
       return;
     }
-    if (!paintId) {
-      say(WORDS.pickColour);
+    if (paintId == null && patternId == null) {
+      say(WORDS.pickPaint);
       return;
     }
-    const next = attempt(() => model.paintRoom(house(), roomId, { [part]: paintId }));
+    const next = attempt(() => model.paintRoom(house(), roomId, { [part]: paintId, [`${part}Pattern`]: patternId }));
     if (next && next !== house()) commit(next);
   }
 
@@ -407,15 +418,38 @@ export function createSession({
       return false;
     }
     const roomId = sel?.roomId ?? (sel?.itemId && byId(house().items, sel.itemId).roomId) ?? house().rooms[0].id;
-    const started = attempt(() => ({ at: startWalk(house(), roomId), world: buildWorld(house()) }), WORDS.oops);
+    const started = attempt(() => ({ at: startWalk(house(), roomId), world: buildWorld(house()), pets: startPets() }), WORDS.oops);
     if (!started) return false;
     world = started.world;
+    pets = started.pets;
     walker = { x: started.at.x, z: started.at.z, yaw: started.at.yaw, pitch: 0 };
     mode = 'walk';
     view.setMode('walk');
     view.setWalker(walker);
+    movePets(0);
     showSelection();
     return true;
+  }
+
+  const startPets = () => (house().items.some((it) => itemKind(it.kind).pet) ? createPets(house()) : null);
+
+  function movePets(seconds) {
+    if (!pets) return;
+    try {
+      view.setPets(stepPets(pets, capped(seconds)));
+    } catch (e) {
+      // The walk goes on without them; they sit where they were put.
+      report(e);
+      pets = null;
+      view.setPets(null);
+    }
+  }
+
+  function toggleTime() {
+    if (mode !== 'walk') return;
+    time = time === 'day' ? 'night' : 'day';
+    view.setTime(time);
+    onChange();
   }
 
   function exitWalk() {
@@ -423,7 +457,9 @@ export function createSession({
     mode = 'build';
     walker = null;
     world = null;
+    pets = null;
     view.setMode('build');
+    view.setPets(null);
     showSelection();
   }
 
@@ -457,9 +493,11 @@ export function createSession({
     addRoom, addItem, removeSelected, rotateSelected, setTool,
     undo: () => travel('undo'),
     redo: () => travel('redo'),
+    /** null leaves that part of the paint alone, so a color, a pattern or both can be put on. */
     setPaint(id) { paintId = id; onChange(); },
+    setPattern(id) { patternId = id; onChange(); },
     setPart(p) { part = p; onChange(); },
-    enterWalk, exitWalk, look, walk, retrySave,
+    enterWalk, exitWalk, look, walk, movePets, toggleTime, retrySave, targetRoom,
     /** Saves edits that have not reached the store yet. */
     flush() { if (unsaved) { save(); onChange(); } },
     /** Screen rectangle of the selected thing while its buttons may show, else null. */
@@ -471,7 +509,8 @@ export function createSession({
     },
     get state() {
       return {
-        mode, tool, sel, paintId, part, saveOk,
+        mode, tool, sel, paintId, patternId, part, time, saveOk,
+        hasPets: !!pets,
         dragging: drag?.kind ?? null,
         canUndo: history.canUndo, canRedo: history.canRedo,
         empty: house().rooms.length === 0,

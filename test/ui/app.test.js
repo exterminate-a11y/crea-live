@@ -1,8 +1,10 @@
 // Starts the app against a small stand-in for the page. Checks the wiring, not the looks.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createHouseScene } from '../../src/view/scene.js';
 import { WORDS } from '../../src/ui/words.js';
+import { GROUPS, ITEMS, PAINTS, PATTERNS } from '../../src/model/catalog.js';
 
 const WIDTH = 320;
 const HEIGHT = 568;
@@ -12,7 +14,7 @@ class Node_ extends EventTarget {
   constructor(tag) {
     super();
     Object.assign(this, { tag, children: [], dataset: {}, attrs: {}, hidden: false, disabled: false, textContent: '', className: '' });
-    this.style = {};
+    this.style = { setProperty(k, v) { this[k] = v; } };
     const on = new Set();
     this.classes = on;
     this.classList = {
@@ -91,7 +93,14 @@ test('without WebGL there is a message instead of a blank page', () => {
 const scene = createHouseScene();
 scene.setSize(WIDTH, HEIGHT - 72);
 const walkers = [];
-const view = { ...scene, resize() {}, render() {}, setWalker(w) { walkers.push(w); scene.setWalker(w); } };
+const times = [];
+const pets = [];
+const busy = [];
+const view = {
+  ...scene, resize() {}, render() {},
+  setTime: (t) => times.push(t), setPets: (p) => pets.push(p), setBusy: (b) => busy.push(b),
+  setWalker(w) { walkers.push(w); scene.setWalker(w); },
+};
 ids.ui.replaceChildren();
 startApp(view);
 runFrames();
@@ -163,7 +172,9 @@ test('turning the phone, hiding the page or a lost finger ends a drag without an
     finger('pointermove', 1, p.x + 90, p.y + 90);
     runFrames();
     assert.equal(labelled('Delete').hidden, true, 'a drag is going on');
+    assert.equal(busy.at(-1), true);
     await end();
+    assert.equal(busy.at(-1), false);
     finger('pointermove', 1, p.x + 120, p.y + 120);
     finger('pointerup', 1, p.x + 120, p.y + 120);
     assert.equal(store.get('crea-live.house'), before);
@@ -192,13 +203,14 @@ test('walking: two fingers at once, then every finger lost stops the walker', ()
 
 test('build buttons are gone while walking, and the joystick only shows then', () => {
   const build = ['top', 'bar', 'tray', 'bin', 'turn', 'handle'];
+  const walk = ['stick', 'back', 'time'];
   const shown = (name) => nodes().some((n) => n.className.split(' ').includes(name) && !n.hidden);
   const walking = doc.body.dataset.mode === 'walk';
   if (walking) click('Back to building');
   assert.ok(shown('top') && shown('bar') && !shown('stick') && !shown('back'));
   click('Walk in my house');
   for (const name of build) assert.equal(shown(name), false, name);
-  assert.ok(shown('stick') && shown('back'));
+  for (const name of walk) assert.ok(shown(name), name);
   win.dispatchEvent(new Event('resize'));
   runFrames(3);
   for (const name of build) assert.equal(shown(name), false, `${name} after a resize`);
@@ -233,9 +245,30 @@ test('a double tap on the way out does not press what appears under the finger',
   assert.equal(store.get('crea-live.house'), before);
 });
 
+const cardLabels = () => classed('cards').children.map((n) => n.attrs['aria-label']);
+const groupButton = (id) => classed('tabs').children[GROUPS.findIndex((g) => g.id === id)];
+const openGroup = (id) => { clock += 1000; fire(groupButton(id), 'click'); clock += 1000; };
+
+test('furniture cards come one group at a time, starting with the one that suits the room', () => {
+  click('Furniture');
+  click('Add furniture');
+  assert.equal(classed('tabs').hidden, false);
+  assert.equal(groupButton('sleep').attrs['aria-pressed'], 'true');
+  for (const { id } of GROUPS) {
+    openGroup(id);
+    assert.deepEqual(cardLabels(), ITEMS.filter((it) => it.group === id).map((it) => it.label));
+    assert.deepEqual(GROUPS.filter((g) => groupButton(g.id).attrs['aria-pressed'] === 'true').map((g) => g.id), [id]);
+  }
+  click('Close');
+  click('Add furniture');
+  assert.equal(groupButton(GROUPS.at(-1).id).attrs['aria-pressed'], 'true', 'the last group is still open');
+  click('Close');
+});
+
 test('furniture can be added, turned and deleted from the buttons', () => {
   click('Furniture');
   click('Add furniture');
+  openGroup('live');
   click('Lamp');
   assert.equal(saved().items.length, 1);
   click('Turn');
@@ -257,6 +290,49 @@ test('a tap still counts when the browser reports the touch end before the point
   finger('pointerup', 1, p.x, p.y);
   runFrames();
   assert.equal(labelled('Delete').hidden, false);
+});
+
+test('a chosen color is worn by the pattern chips; a second tap puts it back, a double tap does not', () => {
+  click('Paint');
+  const tray = classed('tray');
+  const red = PAINTS.find((p) => p.id === 'red').color;
+  click('Red');
+  assert.equal(tray.style['--paint'], red);
+  fire(labelled('Red'), 'click');
+  assert.notEqual(tray.style['--paint'], red);
+  fire(labelled('Red'), 'click');
+  clock += 200;
+  fire(labelled('Red'), 'click');
+  assert.equal(tray.style['--paint'], red);
+  fire(labelled('Stars'), 'click');
+  assert.equal(labelled('Stars').attrs['aria-pressed'], 'true');
+  assert.equal(labelled('Red').attrs['aria-pressed'], 'true');
+  clock += 1000;
+  fire(labelled('Stars'), 'click');
+  assert.equal(labelled('Stars').attrs['aria-pressed'], 'false');
+  clock += 1000;
+  fire(labelled('Red'), 'click');
+  assert.equal(labelled('Red').attrs['aria-pressed'], 'false');
+});
+
+test('pattern marks are light on very dark paint only', () => {
+  const light = PAINTS.filter((p) => {
+    clock += 1000;
+    fire(labelled(p.label), 'click');
+    return classed('tray').style['--mark'].includes('255');
+  });
+  assert.deepEqual(light.map((p) => p.id), ['night']);
+  clock += 1000;
+  fire(labelled(PAINTS.at(-1).label), 'click');
+});
+
+test('each pattern chip shows its pattern without words', () => {
+  const css = readFileSync(new URL('../../css/app.css', import.meta.url), 'utf8');
+  for (const { id, label } of PATTERNS) {
+    const chip = labelled(label);
+    const drawn = chip.children[0].textContent !== '' || css.includes(`.pattern-${id} {`);
+    assert.equal(drawn, id !== 'plain', id);
+  }
 });
 
 test('painting: pick a colour, choose the floor, tap the room', () => {
@@ -282,4 +358,60 @@ test('when storage fails a message and a warning button appear, and retrying cle
   fire(win, 'pagehide');
   assert.equal(warn.hidden, true);
   assert.notEqual(saved().rooms[0].floor, 'red');
+});
+
+test('day and night can be switched with a thumb on the joystick, once per tap', () => {
+  click('Walk in my house');
+  assert.deepEqual(times, []);
+  clock += 1000;
+  finger('pointerdown', 1, 60, 480);
+  finger('pointermove', 1, 60, 420);
+  const b = classed('time');
+  assert.equal(b.attrs['aria-label'], 'Make it night');
+  finger('pointerdown', 2, 270, 500, b);
+  finger('pointerup', 2, 270, 500, b);
+  assert.deepEqual(times, ['night']);
+  assert.equal(b.attrs['aria-label'], 'Make it day');
+  assert.ok(classed('stick').classes.has('on'), 'the walker keeps walking');
+  fire(b, 'click');
+  assert.deepEqual(times, ['night'], 'the click of the same tap does not count again');
+  clock += 1000;
+  fire(b, 'click');
+  assert.deepEqual(times, ['night', 'day'], 'a click alone, as from a keyboard, works');
+  clock += 1000;
+  finger('pointerdown', 2, 270, 500, b);
+  finger('pointerup', 2, 170, 500, b);
+  assert.equal(times.length, 2, 'sliding off is not a tap');
+  finger('pointerup', 1, 60, 420);
+  click('Back to building');
+});
+
+test('frames keep coming for pets while the walker stands still, and stop when the app is hidden or the walk ends', () => {
+  click('Furniture');
+  click('Add furniture');
+  openGroup('fun');
+  click('Dog');
+  click('Walk in my house');
+  runFrames(5);
+  const count = pets.length;
+  runFrames(5);
+  assert.equal(pets.length, count + 5);
+  doc.hidden = true;
+  fire(doc, 'visibilitychange');
+  assert.equal(frames.length, 0);
+  fire(ids.view, 'webglcontextrestored');
+  runFrames(3);
+  assert.equal(frames.length, 0, 'nothing restarts it in the background');
+  doc.hidden = false;
+  fire(doc, 'visibilitychange');
+  const back = pets.length;
+  runFrames(4);
+  assert.equal(pets.length, back + 4);
+  fire(win, 'pagehide');
+  assert.equal(frames.length, 0);
+  fire(win, 'pageshow');
+  click('Back to building');
+  assert.equal(pets.at(-1), null);
+  runFrames(5);
+  assert.equal(frames.length, 0);
 });

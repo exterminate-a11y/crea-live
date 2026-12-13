@@ -40,6 +40,23 @@ test('a room with space around it gets all four handles and a bin, however small
   }
 });
 
+test('a room has all four handles and a bin as long as any of it is in sight', () => {
+  let seen = 0;
+  for (const area of AREAS) {
+    for (let x = -700; x < 600; x += 35) for (let y = -700; y < 600; y += 35) for (const size of [8, 90, 282, 400, 900]) {
+      const rect = { x0: x, y0: y, x1: x + size, y1: y + size * 0.88 };
+      const spots = roomButtons(rect, area);
+      const inSight = rect.x1 > area.x0 && rect.x0 < area.x1 && rect.y1 > area.y0 && rect.y0 < area.y1;
+      assert.equal(Object.keys(spots).length, inSight ? 5 : 0, JSON.stringify(rect));
+      if (!inSight) continue;
+      seen++;
+      checkSpots(spots, area);
+      assert.ok(spots.w.x < spots.n.x && spots.n.x < spots.e.x && spots.n.y < spots.w.y && spots.w.y < spots.s.y);
+    }
+  }
+  assert.ok(seen > 1000);
+});
+
 test('anything in sight can be deleted; out of sight it has no buttons', () => {
   assert.ok(roomButtons({ x0: -500, y0: -500, x1: 900, y1: 900 }, AREAS[0]).bin);
   assert.deepEqual(Object.keys(itemButtons({ x0: 100, y0: 70, x1: 130, y1: 90 }, AREAS[0])), ['turn', 'bin']);

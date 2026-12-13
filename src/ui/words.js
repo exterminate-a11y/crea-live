@@ -2,10 +2,10 @@
 export const WORDS = {
   start: 'Tap ➕ to add a room!',
   roomFirst: 'Add a room first!',
-  full: 'This room is full! Make it bigger.',
+  full: 'Not enough space! Make the room bigger.',
   noFit: 'That does not fit there.',
   noTurn: 'No space to turn it.',
-  pickColour: 'Pick a color first!',
+  pickPaint: 'Pick a color or a pattern first!',
   tapThenDrag: 'Tap a room first, then drag it.',
   apart: 'No door! Move the rooms together.',
   oops: 'Oops! Try that again.',

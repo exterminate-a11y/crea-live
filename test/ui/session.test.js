@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSession } from '../../src/ui/session.js';
 import { createGestures } from '../../src/ui/gestures.js';
+import { MAX_FRAME } from '../../src/ui/walkinput.js';
 import { WORDS } from '../../src/ui/words.js';
 import { createStore } from '../../src/model/store.js';
-import { ITEMS, PAINTS, ROOM_TYPES } from '../../src/model/catalog.js';
+import { ITEMS, PAINTS, PATTERNS, ROOM_TYPES } from '../../src/model/catalog.js';
 import { createHouseScene } from '../../src/view/scene.js';
 
 const WIDTH = 320;
@@ -31,10 +32,16 @@ function rig({ storage = memory(), store = createStore(storage) } = {}) {
   scene.setSize(WIDTH, HEIGHT);
   const previews = [];
   const modes = [];
+  const busy = [];
+  const times = [];
+  const pets = [];
   const view = {
     ...scene,
     preview: (p) => { previews.push(p); scene.preview(p); },
     setMode: (m) => { modes.push(m); scene.setMode(m); },
+    setBusy: (b) => busy.push(b),
+    setTime: (t) => times.push(t),
+    setPets: (p) => pets.push(p),
   };
   const said = [];
   const told = [];
@@ -72,7 +79,7 @@ function rig({ storage = memory(), store = createStore(storage) } = {}) {
     return n;
   };
   return {
-    storage, session, view, g, previews, modes, said, told, errors, at, room, middle, item, swipe, drag, tap, steps,
+    storage, session, view, g, previews, modes, busy, times, pets, said, told, errors, at, room, middle, item, swipe, drag, tap, steps,
     hold: () => timer?.(),
   };
 }
@@ -276,7 +283,7 @@ test('painting needs a colour, uses the chosen part, and repeats make no step', 
   r.session.addRoom('bedroom');
   r.session.setTool('paint');
   r.tap(r.middle(r.room()));
-  assert.deepEqual(r.said, [WORDS.pickColour]);
+  assert.deepEqual(r.said, [WORDS.pickPaint]);
   const colour = PAINTS.find((p) => p.id !== r.room().wall && p.id !== r.room().floor).id;
   const old = r.room();
   r.session.setPaint(colour);
@@ -486,4 +493,149 @@ test('a new room of each type takes at least five things, also with a doorway on
     }
     assert.equal(r.session.house.items.filter((item) => item.roomId === roomId).length, 5, type);
   }
+});
+
+test('a color and a pattern go on together in one step, and either can go on alone', () => {
+  const r = rig();
+  r.session.addRoom('bedroom');
+  r.session.setTool('paint');
+  const look = () => { const { wall, floor, wallPattern, floorPattern } = r.room(); return [wall, wallPattern, floor, floorPattern]; };
+  const [wall, , floor] = look();
+  r.session.setPaint('mint');
+  r.session.setPattern('dots');
+  r.tap(r.middle(r.room()));
+  assert.deepEqual(look(), ['mint', 'dots', floor, 'plain']);
+  assert.equal(r.steps(), 2);
+  r.session.setPaint('red');
+  r.session.setPattern(null);
+  r.tap(r.middle(r.room()));
+  assert.deepEqual(look(), ['red', 'dots', floor, 'plain'], 'a color alone keeps the pattern');
+  r.session.setPaint(null);
+  r.session.setPart('floor');
+  for (const { id } of PATTERNS) {
+    r.session.setPattern(id);
+    r.tap(r.middle(r.room()));
+    assert.deepEqual(look(), ['red', 'dots', floor, id], 'a pattern alone keeps the color');
+  }
+  assert.notEqual(wall, 'red');
+  r.session.setPattern(null);
+  r.tap(r.middle(r.room()));
+  assert.equal(r.said.at(-1), WORDS.pickPaint);
+});
+
+test('the view is busy from the start of a drag until it ends, however it ends', () => {
+  const ends = {
+    'a lift': (r) => r.g.up(1, 100, 400),
+    'a second finger': (r) => r.g.down(2, 20, 100),
+    'a cancel': (r) => r.g.cancel(1),
+    'letting go of everything': (r) => r.g.cancelAll(),
+    undo: (r) => r.session.undo(),
+    'a new room': (r) => r.session.addRoom('bedroom'),
+    'another tool': (r) => r.session.setTool('paint'),
+    walking: (r) => r.session.enterWalk(),
+  };
+  const starts = {
+    room: (r) => { r.session.setTool('rooms'); r.tap(r.at(r.room().x + 0.2, r.room().z + 0.2)); return [r.at(r.room().x + 0.2, r.room().z + 0.2)]; },
+    item: (r) => [r.item()],
+    size: (r) => { r.session.setTool('rooms'); r.tap(r.at(r.room().x + 0.2, r.room().z + 0.2)); return [[200, 300], { handle: 'e' }]; },
+  };
+  for (const [kind, start] of Object.entries(starts)) for (const [name, end] of Object.entries(ends)) {
+    const r = rig();
+    r.session.addRoom('living');
+    r.session.addItem('lamp');
+    const [from, target] = start(r);
+    assert.deepEqual(r.busy, []);
+    r.swipe(from, plus(from, [40, 30]), target);
+    assert.equal(r.session.state.dragging, kind);
+    assert.deepEqual(r.busy, [true]);
+    end(r);
+    assert.deepEqual(r.busy, [true, false], `${kind} ended by ${name}`);
+  }
+});
+
+test('panning, pinching and tapping do not make the view busy', () => {
+  const r = rig();
+  r.session.addRoom('living');
+  r.drag([10, 80], [60, 90]);
+  r.g.down(1, 100, 200);
+  r.g.down(2, 200, 200);
+  r.g.move(2, 220, 200);
+  r.g.cancelAll();
+  r.tap(r.middle(r.room()));
+  assert.deepEqual(r.busy, []);
+});
+
+test('furniture too big for an empty room gets the same advice as a full room', () => {
+  const r = rig();
+  r.session.addRoom('bedroom');
+  r.drag([160, 300], plus([160, 300], cells(r, -9, 0)), { handle: 'e' });
+  r.drag([160, 300], plus([160, 300], cells(r, 0, -9)), { handle: 's' });
+  assert.deepEqual([r.room().w, r.room().d], [3, 3]);
+  r.session.addItem('pool');
+  assert.deepEqual(r.said, [WORDS.full]);
+  assert.equal(r.session.house.items.length, 0);
+});
+
+test('day and night switch only while walking, without an undo step or a save', () => {
+  const r = rig();
+  r.session.addRoom('living');
+  assert.equal(r.session.state.time, 'day');
+  r.session.toggleTime();
+  assert.deepEqual(r.times, []);
+  const { writes } = r.storage;
+  const before = r.session.house;
+  r.session.enterWalk();
+  r.session.toggleTime();
+  r.session.toggleTime();
+  r.session.toggleTime();
+  assert.deepEqual(r.times, ['night', 'day', 'night']);
+  r.session.exitWalk();
+  r.session.flush();
+  assert.equal(r.storage.writes, writes);
+  assert.equal(r.session.house, before);
+  assert.equal(r.steps(), 1);
+});
+
+test('pets walk while the walk lasts, by capped time, and go back to their spots after it', () => {
+  const r = rig();
+  r.session.addRoom('living');
+  r.session.enterWalk();
+  assert.equal(r.session.state.hasPets, false);
+  assert.ok(r.pets.every((p) => p === null));
+  r.session.exitWalk();
+  r.session.addItem('dog');
+  r.session.addItem('cat');
+  r.session.movePets(1);
+  r.pets.length = 0;
+  r.session.enterWalk();
+  assert.equal(r.session.state.hasPets, true);
+  assert.deepEqual(r.pets[0].map((p) => p.itemId).sort(), r.session.house.items.map((i) => i.id).sort());
+  for (let i = 0; i < 600; i++) r.session.movePets(0.05);
+  const at = (p) => p.map(({ x, z }) => [x, z]);
+  assert.notDeepEqual(at(r.pets.at(-1)), at(r.pets[0]), 'they went somewhere');
+  for (let i = 0; i < 300; i++) {
+    const before = r.pets.at(-1);
+    r.session.movePets(3600);
+    r.pets.at(-1).forEach((p, j) => assert.ok(Math.hypot(p.x - before[j].x, p.z - before[j].z) < 2 * MAX_FRAME, 'no leap'));
+  }
+  r.session.exitWalk();
+  assert.equal(r.pets.at(-1), null);
+  assert.equal(r.session.state.hasPets, false);
+  const count = r.pets.length;
+  r.session.movePets(1);
+  assert.equal(r.pets.length, count);
+  assert.deepEqual(r.errors, []);
+});
+
+test('a pet problem is reported and does not stop the walk', () => {
+  const r = rig();
+  r.session.addRoom('living');
+  r.session.addItem('dog');
+  r.session.enterWalk();
+  const { setPets } = r.view;
+  r.view.setPets = (p) => { if (p) throw new Error('no'); setPets(p); };
+  r.session.movePets(0.1);
+  assert.equal(r.errors.length, 1);
+  assert.equal(r.session.state.hasPets, false);
+  assert.equal(r.session.state.mode, 'walk');
 });

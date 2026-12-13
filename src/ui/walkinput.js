@@ -16,9 +16,12 @@ export function stickVector(dx, dy, radius = STICK_RADIUS, dead = DEAD_ZONE) {
   return { x: (dx / len) * speed, y: (-dy / len) * speed };
 }
 
+/** The part of a frame's time that counts, so a pause does not turn into a leap. */
+export const capped = (seconds) => Math.min(Math.max(seconds, 0), MAX_FRAME);
+
 /** Movement in world cells for one frame. Yaw 0 faces -z and positive yaw turns left. */
 export function walkDelta(vec, yaw, seconds, speed = WALK_SPEED) {
-  const t = Math.min(Math.max(seconds, 0), MAX_FRAME) * speed;
+  const t = capped(seconds) * speed;
   const sin = Math.sin(yaw);
   const cos = Math.cos(yaw);
   return { dx: (vec.x * cos - vec.y * sin) * t, dz: (-vec.x * sin - vec.y * cos) * t };
