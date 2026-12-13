@@ -1,0 +1,17 @@
+{
+  "name": "Crea-live",
+  "short_name": "Crea-live",
+  "description": "Build a house and walk through it. Works offline; houses stay on this phone.",
+  "lang": "en",
+  "id": "crea-live/",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#7cc6f2",
+  "background_color": "#7cc6f2",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

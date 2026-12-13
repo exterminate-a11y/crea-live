@@ -1,14 +1,18 @@
 // Local static server for trying the app. Loopback only unless --lan is given.
+// sw.js is only served with --offline: the offline copy shows changes one opening late, which is confusing
+// while working on the app. That has its own port, because the browser keeps a copy per address.
 import http from 'node:http';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = await realpath(path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
-const port = Number(process.env.PORT ?? 8080);
+const offline = process.argv.includes('--offline');
+const port = Number(process.env.PORT ?? (offline ? 8081 : 8080));
 const host = process.argv.includes('--lan') ? '0.0.0.0' : '127.0.0.1';
 // Only what the app needs is served, so --lan never exposes the rest of the folder.
-const PUBLIC = new Set(['index.html', 'css', 'src', 'vendor', 'icons', 'manifest.webmanifest', 'sw.js']);
+const PUBLIC = new Set(['index.html', 'css', 'src', 'vendor', 'icons', 'manifest.webmanifest']);
+if (offline) PUBLIC.add('sw.js');
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml',
