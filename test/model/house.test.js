@@ -2,12 +2,74 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as h from '../../src/model/house.js';
 import { doors, groups } from '../../src/model/layout.js';
-import { GROUPS, ITEMS, PAINTS, PATTERNS, ROOM_TYPES, paint } from '../../src/model/catalog.js';
+import { GROUPS, ITEMS, PAINTS, PATTERNS, ROOM_TYPES, paint, roomType } from '../../src/model/catalog.js';
 import { fromJSON, toJSON } from '../../src/model/save.js';
 import { assertLegal, hit, inDoorway, doorZones, kindOf, plan, random, randomEdit, randomHouse, rectOf, sameLayer } from './helpers.js';
 
 const room = (house, id) => house.rooms.find((r) => r.id === id);
 const item = (house, id) => house.items.find((i) => i.id === id);
+
+/** The standing kinds of the group that suits a room type. */
+const suited = (type) => ITEMS.filter((i) => i.group === roomType(type).group && !i.flat).map((i) => i.kind);
+
+const shuffled = (rng, list) => list.map((value) => [rng.next(), value]).sort(([a], [b]) => a - b).map(([, value]) => value);
+
+/** A room of a type, at its own size when none is given, as r1 with other rooms around it. */
+function newRoom(type, others = [], w = roomType(type).w, d = roomType(type).d) {
+  const house = plan([[0, 0, w, d], ...others]);
+  house.rooms[0].type = type;
+  return house;
+}
+
+const rectFrom = ([x, z, w, d]) => ({ x0: x, z0: z, x1: x + w, z1: z + d });
+
+/** Pairs of rooms around one of w by d, one for each two places where their doorways can be. */
+function neighbourPairs(w, d) {
+  const spots = new Map();
+  for (const size of [5, 6]) {
+    const add = (x, z) => {
+      const [door] = doors(plan([[0, 0, w, d], [x, z, size, size]]));
+      spots.set(`${door.axis} ${door.x} ${door.z} ${size}`, [x, z, size, size]);
+    };
+    for (let z = 2 - size; z <= d - 2; z++) [w, -size].forEach((x) => add(x, z));
+    for (let x = 2 - size; x <= w - 2; x++) [d, -size].forEach((z) => add(x, z));
+  }
+  const pairs = new Map();
+  const list = [...spots.values()];
+  for (const [i, a] of list.entries()) {
+    for (const b of list.slice(0, i)) {
+      if (hit(rectFrom(a), rectFrom(b))) continue;
+      const found = doors(plan([[0, 0, w, d], a, b])).filter((door) => door.a === 'r1');
+      pairs.set(found.map((door) => `${door.axis} ${door.x} ${door.z}`).sort().join(), [a, b]);
+    }
+  }
+  assert.ok(pairs.size > 400, `${pairs.size} places`);
+  return [...pairs.values()];
+}
+
+/** Every place in a room where an item of a kind may stand, worked out without the model's search. */
+function legalSpots(house, kind, roomId) {
+  const r = room(house, roomId);
+  const taken = house.items.filter((i) => i.roomId === roomId && sameLayer(i, { kind })).map((i) => rectOf(house, i));
+  if (!kindOf({ kind }).flat) taken.push(...doorZones(house));
+  const spots = [];
+  for (const rot of [0, 1]) {
+    for (let x = 0; x <= r.w; x += 0.5) {
+      for (let z = 0; z <= r.d; z += 0.5) {
+        const rect = rectOf(house, { kind, roomId, x, z, rot });
+        const inside = rect.x0 >= r.x + 0.2 && rect.x1 <= r.x + r.w - 0.2 && rect.z0 >= r.z + 0.2 && rect.z1 <= r.z + r.d - 0.2;
+        if (inside && !taken.some((other) => hit(rect, other))) spots.push({ x, z, rot });
+      }
+    }
+  }
+  return spots;
+}
+
+/** Width and depth of the whole house. */
+function sizeOf({ rooms }) {
+  const span = (at, size) => Math.max(...rooms.map((r) => r[at] + r[size])) - Math.min(...rooms.map((r) => r[at]));
+  return [span('x', 'w'), span('z', 'd')];
+}
 
 test('the catalogue is complete and consistent', () => {
   assert.deepEqual(ROOM_TYPES.map((t) => t.id), ['bedroom', 'kitchen', 'living', 'bathroom', 'gameroom']);
@@ -44,28 +106,50 @@ test('every item kind fits in a new room of every type, also beside two doorways
   }
 });
 
+test('a new room takes every standing item that suits it, in many orders, with two neighbours anywhere around it', () => {
+  assert.deepEqual(new Set(ROOM_TYPES.map((t) => t.group)), new Set(GROUPS.map((g) => g.id)));
+  const rng = random(21);
+  for (const { id: type, w, d } of ROOM_TYPES) {
+    for (const pair of neighbourPairs(w, d).flatMap((p) => [p, p, p])) {
+      const kinds = shuffled(rng, suited(type));
+      let house = newRoom(type, pair);
+      for (const kind of kinds) {
+        const added = h.addItem(house, kind, 'r1');
+        assert.ok(added.id, `${kind} of ${kinds} in ${type} between ${pair.join(' and ')}`);
+        house = added.house;
+      }
+    }
+  }
+});
+
+test('three neighbours seldom keep a new room from taking every standing item that suits it', () => {
+  const rng = random(24);
+  for (const { id: type, w, d } of ROOM_TYPES) {
+    const pairs = neighbourPairs(w, d);
+    let [full, tried] = [0, 0];
+    while (tried < 300) {
+      const three = [...rng.pick(pairs), rng.pick(pairs)[0]];
+      if (three.slice(0, 2).some((other) => hit(rectFrom(other), rectFrom(three[2])))) continue;
+      let house = newRoom(type, three);
+      for (const kind of shuffled(rng, suited(type))) house = h.addItem(house, kind, 'r1').house;
+      if (house.items.length === suited(type).length) full++;
+      tried++;
+    }
+    assert.ok(full >= 0.98 * tried, `${type}: ${full} of ${tried}`);
+  }
+});
+
 test('a new room of any type takes the basic furniture with two neighbours anywhere around it', () => {
   const set = ['bed', 'table', 'toilet', 'arcade', 'lamp', 'sofa', 'lamp'];
   for (const { id: type, w, d } of ROOM_TYPES) {
-    const spots = [];
-    for (const size of [5, 6]) {
-      for (let z = 2 - size; z <= d - 2; z++) spots.push([w, z, size, size], [-size, z, size, size]);
-      for (let x = 2 - size; x <= w - 2; x++) spots.push([x, d, size, size], [x, -size, size, size]);
-    }
-    let tried = 0;
-    for (const [i, a] of spots.entries()) {
-      for (const b of spots.slice(0, i)) {
-        if (hit({ x0: a[0], z0: a[1], x1: a[0] + a[2], z1: a[1] + a[3] }, { x0: b[0], z0: b[1], x1: b[0] + b[2], z1: b[1] + b[3] })) continue;
-        let house = plan([[0, 0, w, d], a, b]);
-        for (const kind of set) {
-          const added = h.addItem(house, kind, 'r1');
-          assert.ok(added.id, `${kind} in ${type} between ${a} and ${b}`);
-          house = added.house;
-        }
-        tried++;
+    for (const pair of neighbourPairs(w, d)) {
+      let house = newRoom(type, pair);
+      for (const kind of set) {
+        const added = h.addItem(house, kind, 'r1');
+        assert.ok(added.id, `${kind} in ${type} between ${pair.join(' and ')}`);
+        house = added.house;
       }
     }
-    assert.ok(tried > 1000, `${tried} places`);
   }
 });
 
@@ -135,6 +219,45 @@ test('addRoom joins `near` when there is space, and another room when there is n
   const outside = h.addRoom(ring, 'bedroom', 'r1');
   assert.equal(groups(outside.house).length, 1);
   assertLegal(outside.house);
+});
+
+test('rooms added one beside the other make a compact house, not a strip', () => {
+  const chain = (types) => {
+    let house = h.createHouse();
+    let last;
+    for (const type of types) {
+      const added = h.addRoom(house, type, last);
+      if (last) assert.ok(doors(added.house).some((door) => door.a === last && door.b === added.id), `${type} beside ${last}`);
+      ({ house, id: last } = added);
+    }
+    return house;
+  };
+  const orders = (list) => (list.length < 2 ? [list] : list.flatMap((t, i) => orders(list.toSpliced(i, 1)).map((rest) => [t, ...rest])));
+  const types = ROOM_TYPES.map((t) => t.id);
+  const lists = [...orders(types), ...types.flatMap((t) => [5, 6, 7, 8, 9].map((n) => Array(n).fill(t)))];
+  assert.equal(lists.length, 145);
+  for (const list of lists) {
+    const [w, d] = sizeOf(chain(list));
+    assert.ok(Math.max(w, d) <= 1.5 * Math.min(w, d), `${list} is ${w} by ${d}`);
+    if (new Set(list).size === types.length) assert.ok(w <= d, `${list} is ${w} by ${d}`);
+  }
+  const [w, d] = sizeOf(chain(types));
+  assert.ok(d <= 1.3 * w, `${w} by ${d}`);
+});
+
+test('a new room keeps its doorway out of furniture when there is a spot for that about as good', () => {
+  for (const { w, d } of ROOM_TYPES) {
+    for (const { id: type } of ROOM_TYPES) {
+      const bare = h.addRoom(plan([[0, 0, w, d]]), type, 'r1').house;
+      const [door] = doors(bare);
+      const [x, z] = door.axis === 'x' ? [door.x, door.z === 0 ? 0.5 : d - 0.5] : [door.x === 0 ? 0.5 : w - 0.5, door.z];
+      const house = plan([[0, 0, w, d]], [['lamp', 1, x, z]]);
+      assert.ok(inDoorway({ ...bare, items: house.items }, house.items[0]), 'the lamp is in the way');
+      const added = h.addRoom(house, type, 'r1').house;
+      assert.deepEqual(added.items, house.items);
+      assert.ok(!inDoorway(added, added.items[0]), `${type} beside ${w} by ${d}`);
+    }
+  }
 });
 
 test('rooms can still be added at the edge of the world', () => {
@@ -236,14 +359,93 @@ test('placed items keep out of doorways, and addItem reports a full room', () =>
   }
 });
 
-test('items added without a position leave space for more', () => {
-  let house = h.addRoom(h.createHouse(), 'bedroom').house;
-  for (const kind of ['bed', 'arcade', 'lamp']) {
-    const added = h.addItem(house, kind, 'r1');
-    assert.ok(added.id, kind);
-    house = added.house;
+test('an item added without a position goes to the middle of a roomy room', () => {
+  for (const { id: type } of ROOM_TYPES) {
+    const house = newRoom(type, [], 12, 12);
+    for (const { kind } of ITEMS) {
+      const [{ x, z, rot }] = h.addItem(house, kind, 'r1').house.items;
+      assert.deepEqual([x, z, rot], [6, 6, 0], `${kind} in ${type}`);
+    }
   }
-  assert.deepEqual([house.items[0].x, house.items[0].z], [1, 1.5]);
+});
+
+test('items added without a position gather around the middle, not in a corner', () => {
+  const rng = random(22);
+  for (const { id: type, w, d } of ROOM_TYPES) {
+    let total = 0;
+    let count = 0;
+    let [left, top] = [0, 0];
+    for (const pair of neighbourPairs(w, d).filter((_, i) => i % 10 === 0)) {
+      let house = newRoom(type, pair);
+      for (const kind of shuffled(rng, suited(type))) house = h.addItem(house, kind, 'r1').house;
+      for (const { x, z } of house.items) {
+        total += Math.hypot(x - w / 2, z - d / 2);
+        left += x - w / 2;
+        top += z - d / 2;
+        count++;
+      }
+    }
+    assert.ok(total / count < (w + d) / 7, `${type}: ${total / count} from the middle`);
+    assert.ok(Math.hypot(left, top) / count < 0.5, `${type}: to one side by ${left / count}, ${top / count}`);
+  }
+});
+
+test('addItem without a position finds a free spot when there is one, and moves nothing else', () => {
+  let refused = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    const rng = random(seed);
+    const { id: type } = rng.pick(ROOM_TYPES);
+    const [w, d] = [rng.int(3, 8), rng.int(3, 8)];
+    let house = newRoom(type, rng.next() < 0.5 ? [] : [[w, 0, 4, 4], [-4, 0, 4, 4]], w, d);
+    for (let n = 0; n < 30; n++) {
+      const { kind } = rng.pick(ITEMS);
+      const added = h.addItem(house, kind, 'r1');
+      assert.equal(added.id !== null, legalSpots(house, kind, 'r1').length > 0, `${kind}, seed ${seed}`);
+      assert.deepEqual(added.house.items.slice(0, house.items.length), house.items);
+      if (!added.id) refused++;
+      house = added.house;
+    }
+    assertLegal(house);
+  }
+  assert.ok(refused > 100, `${refused} refused`);
+});
+
+test('an item added at a position goes to the nearest free spot, with the middle for an axis that is not given', () => {
+  for (let seed = 1; seed <= 60; seed++) {
+    const rng = random(seed);
+    const house = randomHouse(rng, 3, 12);
+    const r = rng.pick(house.rooms);
+    const { kind } = rng.pick(ITEMS);
+    for (const [x, z] of [[rng.between(0, r.w), rng.between(0, r.d)], [rng.between(0, r.w), null], [null, rng.between(0, r.d)], [0, 0]]) {
+      const away = (spot) => Math.hypot(spot.x - (x ?? r.w / 2), spot.z - (z ?? r.d / 2));
+      const spots = legalSpots(house, kind, r.id);
+      const unturned = spots.filter((spot) => spot.rot === 0);
+      const added = h.addItem(house, kind, r.id, x, z);
+      if (!added.id) assert.equal(spots.length, 0);
+      else assert.ok(Math.abs(away(item(added.house, added.id)) - Math.min(...(unturned.length ? unturned : spots).map(away))) < 1e-9, `seed ${seed}`);
+    }
+  }
+});
+
+test('adding to a crowded room of the largest size is quick enough for a tap', () => {
+  const rng = random(23);
+  for (const { id: type } of ROOM_TYPES) {
+    let house = newRoom(type, [[12, 0, 6, 6]], 12, 12);
+    const small = ITEMS.filter((i) => !i.flat && i.w * i.d <= 0.5).map((i) => i.kind);
+    const times = [];
+    for (let added; (added = h.addItem(house, rng.pick(small), 'r1', rng.between(0, 12), rng.between(0, 12))).id; ) {
+      house = added.house;
+      if (house.items.length % 25) continue;
+      for (const kind of ['lamp', 'sofa', 'pool']) {
+        const start = performance.now();
+        h.addItem(house, kind, 'r1');
+        times.push(performance.now() - start);
+      }
+    }
+    assert.ok(times.length > 30);
+    // The middle one, so that a busy computer does not fail it; typical times are a few ms at most.
+    assert.ok(times.sort((a, b) => a - b)[times.length >> 1] < 30, type);
+  }
 });
 
 test('an item where a new doorway appears is nudged out of the way', () => {

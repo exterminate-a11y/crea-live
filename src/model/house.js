@@ -1,7 +1,7 @@
 // Building and changing a house. Houses are frozen; an edit returns a new one,
 // or the same one when nothing changes.
 import { fail, guard, checkInteger, checkNumber, checkText, readOptions } from './errors.js';
-import { itemKind, paint, pattern, roomType } from './catalog.js';
+import { ITEMS, itemKind, paint, pattern, roomType } from './catalog.js';
 import {
   asHouse, clearZone, doorBetween, doorsOf, findDoors, halfSize, insideRoom, localRect, localZones, overlaps, roomRect, sameLayer,
   seal, worldRect, DOOR_SHARE, LIMIT, MAX_SIZE, MIN_SIZE, VERSION, WALL_T,
@@ -9,8 +9,14 @@ import {
 
 /** A room is pulled to a doorway spot up to this much further away than the nearest free spot. */
 const PULL = 1.5;
-/** When adding a room, moving one item out of a new doorway counts as much as this many cells. */
-const DISTURB_COST = 4;
+/** When adding a room, moving one item out of a new doorway counts as much as a house this many cells deeper. */
+const DISTURB_COST = 8;
+/** A cell of house width counts as this many cells of depth, because a phone is taller than it is wide. */
+const WIDTH_COST = 1.1;
+/** A cell further from the room it should be beside counts little: it decides between equally compact spots. */
+const AWAY_COST = 0.05;
+/** Space for one more of these is kept too, when the furniture that suits the room leaves any. */
+const SPARE = 'sofa';
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 // The "+ 0" turns -0 into 0, which survives a trip through JSON.
@@ -29,7 +35,10 @@ const newHouseId = () => `house-${Date.now().toString(36)}-${Math.random().toStr
 
 // ---- Rooms ----
 
-/** Adds a room of a type, joined by a doorway to `near`, or to any room when that one has no space around it. */
+/**
+ * Adds a room of a type, joined by a doorway to `near`, or to any room when that one has no space around it.
+ * It goes where the house as a whole stays compact.
+ */
 export function addRoom(house, type, near) {
   const base = asHouse(house);
   const { w, d, wall, floor } = roomType(type);
@@ -43,30 +52,44 @@ export function addRoom(house, type, near) {
   return { house: seal(next), id };
 }
 
-/** The doorway spot closest to the room `beside`, or to the middle of the house. */
+/**
+ * The doorway spot that keeps the longer side of the house short and little furniture in the way;
+ * of about equal spots, the one closest to the room `beside`, or to the middle of the house.
+ */
 function joinedSpot(house, w, d, beside) {
   const { rooms } = house;
   const rects = rooms.map(roomRect);
   const byId = new Map(rooms.map((room) => [room.id, room]));
   const itemRects = house.items.filter((item) => !itemKind(item.kind).flat).map((item) => worldRect(byId.get(item.roomId), item));
-  const centre = beside ? [roomRect(beside)] : rects;
-  const middleX = (Math.min(...centre.map((r) => r.x0)) + Math.max(...centre.map((r) => r.x1))) / 2;
-  const middleZ = (Math.min(...centre.map((r) => r.z0)) + Math.max(...centre.map((r) => r.z1))) / 2;
+  const whole = around(rects);
+  const centre = beside ? roomRect(beside) : whole;
+  const middleX = (centre.x0 + centre.x1) / 2;
+  const middleZ = (centre.z0 + centre.z1) / 2;
 
-  const search = (around) => {
+  const search = (joined) => {
     let best = null;
-    for (const { x, z } of around.flatMap((room) => spotsAround(room, w, d))) {
-      const away = Math.hypot(x + w / 2 - middleX, z + d / 2 - middleZ);
-      if ((best && away >= best.cost) || !isFree(x, z, w, d, rects)) continue;
+    for (const { x, z } of joined.flatMap((room) => spotsAround(room, w, d))) {
+      const after = around([whole, { x0: x, z0: z, x1: x + w, z1: z + d }]);
+      const side = Math.max((after.x1 - after.x0) * WIDTH_COST, after.z1 - after.z0);
+      const base = side + Math.hypot(x + w / 2 - middleX, z + d / 2 - middleZ) * AWAY_COST;
+      if ((best && base >= best.cost) || !isFree(x, z, w, d, rects)) continue;
       const zones = rooms.map((room) => doorBetween(room, { x, z, w, d })).filter(Boolean).map(clearZone);
       const disturbed = itemRects.filter((rect) => zones.some((zone) => overlaps(rect, zone))).length;
-      const cost = away + disturbed * DISTURB_COST;
+      const cost = base + disturbed * DISTURB_COST;
       if (!best || cost < best.cost) best = { x, z, cost };
     }
     return best;
   };
   return (beside && search([beside])) ?? search(rooms);
 }
+
+/** The smallest rectangle around a list of them. */
+const around = (rects) => ({
+  x0: Math.min(...rects.map((r) => r.x0)),
+  z0: Math.min(...rects.map((r) => r.z0)),
+  x1: Math.max(...rects.map((r) => r.x1)),
+  z1: Math.max(...rects.map((r) => r.z1)),
+});
 
 /** Every position where a w by d room would share a doorway with `room`. */
 function spotsAround(room, w, d) {
@@ -230,28 +253,107 @@ function withRoom(base, room, items) {
 // ---- Items ----
 
 /**
- * Adds an item at the free spot nearest to x, z, measured from the room's top-left corner. Without x or z
- * it goes as close to that corner as it can, which keeps the rest of the floor usable for more items;
- * a flat item takes no floor from the others and goes to the middle instead.
- * It is turned when it only fits that way. `id` is null when the room is full or too small.
+ * Adds an item at the free spot nearest to x, z, measured from the room's top-left corner; one that is
+ * not given is the middle. A standing item without both goes near the middle too, but leaves floor free
+ * for more furniture, see `roomySpot`. An item is turned when it only fits that way.
+ * `id` is null when the room is full or too small.
  */
 export function addItem(house, kind, roomId, x, z) {
   const base = asHouse(house);
   const { flat } = itemKind(kind);
   const room = findRoom(base, roomId);
   const target = {
-    x: x == null ? (flat ? room.w / 2 : 0) : checkNumber(x, 'x'),
-    z: z == null ? (flat ? room.d / 2 : 0) : checkNumber(z, 'z'),
+    x: x == null ? room.w / 2 : checkNumber(x, 'x'),
+    z: z == null ? room.d / 2 : checkNumber(z, 'z'),
   };
   const blocked = blockedIn(base, room, kind);
+  const spot = x == null && z == null && !flat ? roomySpot(base, room, kind, blocked) : firstSpot(room, kind, target, blocked);
+  if (!spot) return { house: base, id: null };
+  const id = takeId(base, 'i');
+  const item = { id, kind, roomId, x: spot.x, z: spot.z, rot: spot.rot };
+  return { house: seal({ ...base, nextId: base.nextId + 1, items: [...base.items, item] }), id };
+}
+
+/** The free spot nearest to `target`, turned when there is none otherwise, or null. */
+function firstSpot(room, kind, target, blocked) {
   for (const rot of [0, 1]) {
     const spot = nearestSpot(room, kind, rot, target, blocked);
-    if (!spot) continue;
-    const id = takeId(base, 'i');
-    const item = { id, kind, roomId, x: spot.x, z: spot.z, rot };
-    return { house: seal({ ...base, nextId: base.nextId + 1, items: [...base.items, item] }), id };
+    if (spot) return { x: spot.x, z: spot.z, rot };
   }
-  return { house: base, id: null };
+  return null;
+}
+
+/**
+ * The free spot nearest to the middle that still leaves space for the furniture that suits the room and is
+ * not in it yet, as far as there was space before. When there is no such spot, the one that leaves the most.
+ * An item that was part of a packing has its place in it, so adding in another order does not spoil a set.
+ */
+function roomySpot(house, room, kind, blocked) {
+  const here = new Set(house.items.filter((item) => item.roomId === room.id).map((item) => item.kind));
+  const orders = new Map();
+  const ordersFor = ({ kind: other, w, d }) => {
+    const size = `${w} by ${d}`;
+    if (!orders.has(size)) orders.set(size, packOrders(freeSpots(room, other, blocked)));
+    return orders.get(size);
+  };
+  const { group } = roomType(room.type);
+  const missing = ITEMS.filter((item) => item.group === group && !item.flat && item.kind !== kind && !here.has(item.kind))
+    .sort((a, b) => b.w * b.d - a.w * a.d)
+    .map((item) => ({ value: item.w * item.d, orders: ordersFor(item) }));
+  // Last, and worth less than any item, so that it does not take the place of one.
+  missing.push({ value: 0.1, orders: ordersFor(itemKind(SPARE)) });
+
+  const before = spaceLeft(missing, null, Infinity);
+  const away = (spot) => Math.hypot(spot.x - room.w / 2, spot.z - room.d / 2);
+  let best = null;
+  for (const spot of freeSpots(room, kind, blocked).sort((a, b) => a.rot - b.rot || away(a) - away(b))) {
+    const left = spaceLeft(missing, spot.rect, before);
+    if (!best || left > best.left) best = { ...spot, left };
+    if (left >= before) break;
+  }
+  return best;
+}
+
+/** Four ways to fill a room: from one corner or the opposite one, with unturned or turned spots first. */
+function packOrders(spots) {
+  const turned = spots.toSorted((a, b) => b.rot - a.rot);
+  return [spots, turned, spots.toReversed(), turned.toReversed()];
+}
+
+/**
+ * The total value of the items that can be packed beside `rect`, one by one, each in its first free spot.
+ * Gives the best of the four ways, or the first that reaches `enough`.
+ */
+function spaceLeft(items, rect, enough) {
+  let most = 0;
+  for (let way = 0; way < 4 && most < enough; way++) {
+    const taken = rect ? [rect] : [];
+    let total = 0;
+    for (const { value, orders } of items) {
+      const spot = orders[way].find((free) => !taken.some((other) => overlaps(free.rect, other)));
+      if (!spot) continue;
+      taken.push(spot.rect);
+      total += value;
+    }
+    most = Math.max(most, total);
+  }
+  return most;
+}
+
+/** Every spot, unturned ones first, where an item is inside the room and clear of `blocked`. */
+function freeSpots(room, kind, blocked) {
+  const spots = [];
+  for (const rot of [0, 1]) {
+    const { hw, hd } = halfSize(kind, rot);
+    if (rot === 1 && hw === hd) break;
+    for (let x = firstCentre(hw); x <= room.w - WALL_T - hw; x += 0.5) {
+      for (let z = firstCentre(hd); z <= room.d - WALL_T - hd; z += 0.5) {
+        const rect = { x0: x - hw, z0: z - hd, x1: x + hw, z1: z + hd };
+        if (!blocked.some((other) => overlaps(rect, other))) spots.push({ x, z, rot, rect });
+      }
+    }
+  }
+  return spots;
 }
 
 /** Where an item dragged to a world position lands. It stays where it is when there is no free spot at all. */
@@ -333,19 +435,21 @@ function blockedIn(house, room, kind, exceptId) {
   return itemKind(kind).flat ? rects : [...rects, ...localZones(room, doorsOf(house))];
 }
 
+/** The first half cell where the middle of something this far across can be beside a wall. */
+const firstCentre = (half) => Math.ceil((WALL_T + half) * 2) / 2;
+
 /** The half-cell spot nearest to `target` where the item is inside the room and clear of `blocked`, or null. */
 function nearestSpot(room, kind, rot, target, blocked, within = Infinity) {
   const { hw, hd } = halfSize(kind, rot);
   const tx = clamp(target.x, -1e7, 1e7);
   const tz = clamp(target.z, -1e7, 1e7);
-  const first = (half) => Math.ceil((WALL_T + half) * 2) / 2;
   const maxX = room.w - WALL_T - hw;
   const maxZ = room.d - WALL_T - hd;
   let best = null;
   let away = within;
-  for (let x = first(hw); x <= maxX; x += 0.5) {
+  for (let x = firstCentre(hw); x <= maxX; x += 0.5) {
     if (Math.abs(x - tx) >= away) continue;
-    for (let z = first(hd); z <= maxZ; z += 0.5) {
+    for (let z = firstCentre(hd); z <= maxZ; z += 0.5) {
       const distance = Math.hypot(x - tx, z - tz);
       if (distance >= away) continue;
       const rect = { x0: x - hw, z0: z - hd, x1: x + hw, z1: z + hd };

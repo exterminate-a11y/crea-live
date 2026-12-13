@@ -27,13 +27,15 @@ export const PATTERNS = freezeAll([
   { id: 'hearts', label: 'Hearts' },
 ]);
 
-// Each size leaves space for a bed, table, toilet, arcade, sofa and two lamps beside two doorways.
+// Each size leaves space beside two doorways for one of each standing item that suits the room,
+// and also for a bed, table, toilet, arcade, sofa and two lamps. Saved rooms have their own size.
+// group: the furniture that suits the room.
 export const ROOM_TYPES = freezeAll([
-  { id: 'bedroom', label: 'Bedroom', icon: '🌙', w: 6, d: 6, wall: 'pink', floor: 'wood' },
-  { id: 'kitchen', label: 'Kitchen', icon: '🍳', w: 7, d: 5, wall: 'sunny', floor: 'snow' },
-  { id: 'living', label: 'Living room', icon: '📺', w: 7, d: 6, wall: 'mint', floor: 'wood' },
-  { id: 'bathroom', label: 'Bathroom', icon: '🛁', w: 7, d: 5, wall: 'sky', floor: 'snow' },
-  { id: 'gameroom', label: 'Game room', icon: '🎮', w: 6, d: 6, wall: 'purple', floor: 'night' },
+  { id: 'bedroom', label: 'Bedroom', icon: '🌙', w: 6, d: 6, group: 'sleep', wall: 'pink', floor: 'wood' },
+  { id: 'kitchen', label: 'Kitchen', icon: '🍳', w: 7, d: 5, group: 'cook', wall: 'sunny', floor: 'snow' },
+  { id: 'living', label: 'Living room', icon: '📺', w: 7, d: 6, group: 'live', wall: 'mint', floor: 'wood' },
+  { id: 'bathroom', label: 'Bathroom', icon: '🛁', w: 7, d: 5, group: 'wash', wall: 'sky', floor: 'snow' },
+  { id: 'gameroom', label: 'Game room', icon: '🎮', w: 6, d: 7, group: 'fun', wall: 'purple', floor: 'night' },
 ]);
 
 // How the furniture cards are grouped.
