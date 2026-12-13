@@ -1,0 +1,185 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fromJSON, toJSON } from '../../src/model/save.js';
+import { createHistory } from '../../src/model/history.js';
+import { createStore } from '../../src/model/store.js';
+import { createHouse, paintRoom } from '../../src/model/house.js';
+import { PAINTS } from '../../src/model/catalog.js';
+import { plan, random, randomHouse } from './helpers.js';
+
+const code = (expected) => (err) => err.name === 'ModelError' && err.code === expected;
+const bad = (data) => assert.throws(() => fromJSON(JSON.stringify(data)), code('bad-save'), JSON.stringify(data));
+
+test('houses survive saving and loading, including an empty one', () => {
+  assert.deepEqual(fromJSON(toJSON(createHouse())).rooms, []);
+  for (let seed = 1; seed <= 40; seed++) {
+    const house = randomHouse(random(seed), seed % 9, seed % 9 ? seed : 0);
+    assert.deepEqual(fromJSON(toJSON(house)), house);
+  }
+});
+
+test('damaging any one field of a save is noticed', () => {
+  const good = plan([[0, 0, 4, 4], [4, 0, 4, 4]], [['bed', 1, 1, 1.5], ['lamp', 2, 3.5, 3.5]]);
+  fromJSON(JSON.stringify(good));
+  const junk = [null, '', 'x', -1, 0.3, 1e9, true, [], {}, undefined];
+  // Values from the junk list that are fine for a field.
+  const fine = { id: ['x'], name: ['x'], nextId: [1e9], rooms: [], items: [] };
+  let tried = 0;
+  const spoil = (target, root, allowed) => {
+    for (const key of Object.keys(target)) {
+      const old = target[key];
+      for (const value of junk) {
+        if (allowed[key]?.includes(value)) continue;
+        if (key === 'rooms' && Array.isArray(value)) continue; // covered below: items without rooms
+        if (key === 'items' && Array.isArray(value)) continue; // an empty list is a house without items
+        if (key === 'version' && value === 1e9) continue; // a newer version, which has its own error
+        target[key] = value;
+        // Moving a room away from the house is allowed, so x and z accept whole numbers.
+        if (!((key === 'x' || key === 'z') && value === -1 && target.type)) {
+          bad(root);
+          tried++;
+        }
+      }
+      target[key] = old;
+    }
+  };
+  spoil(good, good, fine);
+  for (const entry of [...good.rooms, ...good.items]) spoil(entry, good, {});
+  assert.ok(tried > 300);
+});
+
+test('saves that break the house rules are damaged', () => {
+  bad({ ...plan([[0, 0, 4, 4]]), rooms: [], items: plan([], [['lamp', 1, 1, 1]]).items });
+  bad(plan([[0, 0, 4, 4], [3, 3, 4, 4]])); // overlapping rooms
+  bad(plan([[0, 0, 2, 4]]));
+  bad(plan([[0, 0, 13, 4]]));
+  bad(plan([[198, 0, 4, 4]]));
+  bad(plan([[0, 0, 4, 4]], [['bed', 1, 0.5, 1.5]])); // in the wall
+  bad(plan([[0, 0, 4, 4]], [['lamp', 1, 1, 1], ['lamp', 1, 1, 1]]));
+  bad(plan([[0, 0, 4, 4]], [['lamp', 2, 1, 1]])); // unknown room
+  const twice = plan([[0, 0, 4, 4], [4, 0, 4, 4]], [['lamp', 1, 1, 1], ['lamp', 1, 2, 1]]);
+  bad({ ...twice, rooms: twice.rooms.map((r) => ({ ...r, id: 'r1' })) });
+  bad({ ...twice, items: twice.items.map((i) => ({ ...i, id: 'i101' })) });
+  bad({ ...twice, nextId: 102 }); // the next item would reuse an id
+  for (const text of ['', '{', 'null', '[]', '3', '"x"', '{}']) assert.throws(() => fromJSON(text), code('bad-save'));
+});
+
+test('unknown versions are told apart', () => {
+  const good = plan([[0, 0, 4, 4]]);
+  assert.throws(() => fromJSON(JSON.stringify({ ...good, version: 2 })), code('newer-save'));
+  for (const version of [0, -1, 1.5, '1']) bad({ ...good, version });
+});
+
+test('history undoes and redoes 100 steps and forgets redo after a new step', () => {
+  let house = randomHouse(random(1), 1, 0);
+  const history = createHistory(house);
+  assert.deepEqual([history.canUndo, history.canRedo], [false, false]);
+  const seen = [house];
+  for (let n = 0; n < 130; n++) {
+    house = paintRoom(house, 'r1', { wall: PAINTS[n % PAINTS.length].id });
+    if (house === seen.at(-1)) continue;
+    seen.push(house);
+    assert.equal(history.push(house), house);
+  }
+  history.push(house); // the same house adds no step
+  let undone = 0;
+  while (history.canUndo) {
+    history.undo();
+    undone++;
+    assert.equal(history.current, seen.at(-1 - undone));
+  }
+  assert.equal(undone, 100);
+  assert.equal(history.undo(), history.current);
+  assert.equal(history.redo(), seen.at(-100));
+  const other = paintRoom(history.current, 'r1', { floor: 'red' });
+  history.push(other);
+  assert.equal(history.canRedo, false);
+  assert.equal(history.redo(), other);
+});
+
+const KEY = 'crea-live.house';
+const BACKUP = 'crea-live.backup';
+function memory(entries = {}) {
+  const data = new Map(Object.entries(entries));
+  return {
+    data,
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => void data.set(key, String(value)),
+  };
+}
+const one = randomHouse(random(1), 2, 3);
+const two = { ...plan([[0, 0, 4, 4]]), id: 'second' };
+const quota = () => {
+  throw Object.assign(new Error('full'), { name: 'QuotaExceededError' });
+};
+
+test('the store loads what it saved', () => {
+  const storage = memory();
+  const store = createStore(storage);
+  assert.deepEqual(store.load(), { house: null, problem: null });
+  assert.deepEqual(store.save(one), { ok: true, problem: null });
+  assert.deepEqual(createStore(storage).load(), { house: one, problem: null });
+  assert.deepEqual([...storage.data.keys()], [KEY]);
+});
+
+test('the store backs up damaged, newer and unseen saves before writing over them', () => {
+  const newer = JSON.stringify({ ...two, version: 9 });
+  for (const [text, problem] of [['{oops', 'damaged'], ['', 'damaged'], [newer, 'newer-save']]) {
+    const storage = memory({ [KEY]: text });
+    const store = createStore(storage);
+    assert.deepEqual(store.load(), { house: null, problem });
+    assert.equal(storage.data.get(KEY), text, 'loading changes nothing');
+    assert.equal(store.save(one).ok, true);
+    assert.equal(storage.data.get(BACKUP), text);
+    assert.deepEqual(store.load().house, one);
+  }
+  // A good save that was never loaded, for example because reading failed at the time.
+  const storage = memory({ [KEY]: JSON.stringify(two) });
+  assert.equal(createStore(storage).save(one).ok, true);
+  assert.equal(storage.data.get(BACKUP), JSON.stringify(two));
+});
+
+test('older backups stay, and the same damage is kept once', () => {
+  const storage = memory({ [KEY]: 'b', [BACKUP]: 'a' });
+  const store = createStore(storage);
+  store.save(one);
+  assert.equal(storage.data.get(BACKUP), 'a');
+  assert.equal(storage.data.get(`${BACKUP}.2`), 'b');
+  storage.data.set(KEY, 'b');
+  store.save(one);
+  assert.equal(storage.data.size, 3);
+});
+
+test('starting a new house after a normal load makes no backup', () => {
+  const storage = memory({ [KEY]: toJSON(one) });
+  const store = createStore(storage);
+  store.load();
+  store.save(two);
+  store.save(one);
+  assert.deepEqual([...storage.data.keys()], [KEY]);
+});
+
+test('storage that fails gives a problem and keeps the old save', () => {
+  const full = memory({ [KEY]: toJSON(one) });
+  full.setItem = quota;
+  assert.deepEqual(createStore(full).save(two), { ok: false, problem: 'full' });
+  assert.equal(full.data.get(KEY), toJSON(one));
+
+  // No space for the backup: the damaged data stays where it is.
+  const tight = memory({ [KEY]: '{oops' });
+  const write = tight.setItem;
+  tight.setItem = (key, value) => (key === KEY ? write(key, value) : quota());
+  assert.deepEqual(createStore(tight).save(one), { ok: false, problem: 'full' });
+  assert.equal(tight.data.get(KEY), '{oops');
+
+  const refuse = () => {
+    throw new Error('denied');
+  };
+  const closed = createStore({ getItem: refuse, setItem: refuse });
+  assert.deepEqual(closed.load(), { house: null, problem: 'unavailable' });
+  assert.deepEqual(closed.save(one), { ok: false, problem: 'unavailable' });
+  const silent = createStore({ getItem: () => null, setItem: () => {} });
+  assert.deepEqual(silent.save(one), { ok: false, problem: 'unavailable' });
+  const stuck = createStore({ getItem: () => 'x', setItem: () => {} });
+  assert.deepEqual(stuck.save(one), { ok: false, problem: 'unavailable' });
+});

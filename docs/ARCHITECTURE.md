@@ -15,7 +15,7 @@ Distances are grid cells. `x` runs right, `z` runs down the screen in build mode
 ```
 house = { version: 1, id, name, nextId, rooms: [room], items: [item] }
 room  = { id, type, x, z, w, d, wall, floor }     x, z = top-left corner; integers; w, d from 3 to 12
-item  = { id, kind, roomId, x, z, rot }           x, z = centre, relative to the room corner, steps of 0.5; rot 0..3 quarter turns
+item  = { id, kind, roomId, x, z, rot }           x, z = centre, relative to the room corner, steps of 0.5; rot 0..3 clockwise quarter turns seen from above; fronts face +z at rot 0
 ```
 
 Items are stored relative to their room, so moving a room carries its furniture.
@@ -46,16 +46,16 @@ A resize or a moved room keeps every item legal: items are nudged to the nearest
 
 `layout.js`
 - `doors(house)` -> `[{ a, b, axis, x, z, width }]`; one per pair of rooms sharing at least 2 cells of wall, centred on the shared part; `axis` is the direction the wall runs, `'x'` or `'z'`
-- `walls(house)` -> `[{ roomId, side, x0, z0, x1, z1 }]`; per room, side `n|s|w|e`, with door gaps cut out
+- `walls(house)` -> `[{ roomId, side, x0, z0, x1, z1 }]`; floor rectangles per room, side `n|s|w|e`, with door gaps cut out. Each is `WALL_T` thick and lies inside its own room, so a wall shared by two rooms is twice that
 - `WALL_T` 0.2, `WALL_H` 2.6, `DOOR_W` 1.4, `DOOR_H` 2.1
 - `groups(house)` -> arrays of room ids reachable from each other
 
 `walk.js`
-- `startWalk(house, roomId?)` -> `{ x, z, yaw }`, a free spot
+- `startWalk(house, roomId?)` -> `{ x, z, yaw }`, a free spot; other rooms are tried when this one is packed. In a completely packed house the walker starts on furniture and can walk off it
 - `buildWorld(house)` -> precomputed colliders
 - `step(world, pos, dx, dz)` -> `{ x, z }`; slides along walls and solid items, sub-steps long moves, radius `WALKER_R` 0.28
 
-Items that overlap a doorway's clear zone are not solid while walking, so a doorway cannot be blocked.
+The clear zone is the door's width and one cell deep on each side. Items are not placed there. If a new doorway appears in front of an item that has nowhere else to go, the item stays and is not solid while walking.
 
 `history.js`: `createHistory(house)` -> `{ current, push(house), undo(), redo(), canUndo, canRedo }`, capped at 100 steps
 
@@ -69,7 +69,7 @@ Items that overlap a doorway's clear zone are not solid while walking, so a door
 - `setHouse(house)`; `setSelection({ roomId?, itemId? } | null)`
 - `setMode('build' | 'walk')`; `setWalker({ x, z, yaw, pitch })`
 - `preview({ roomId | itemId, x, z, ok } | null)`: world position of something being dragged
-- `pick(clientX, clientY)` -> `{ itemId?, roomId?, x, z }` in world cells (build mode)
+- `pick(clientX, clientY)` -> `{ itemId?, roomId?, x, z }` in world cells (build mode); an item comes with its `roomId`
 - `panBy(dx, dy)`, `zoomBy(factor, clientX, clientY)`, `frameHouse()`; `toScreen(x, z)` -> `{ x, y }`
 - `resize()`, `render()`
 

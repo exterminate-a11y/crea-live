@@ -1,0 +1,308 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as h from '../../src/model/house.js';
+import { doors, groups } from '../../src/model/layout.js';
+import { ITEMS, PAINTS, ROOM_TYPES, paint } from '../../src/model/catalog.js';
+import { fromJSON, toJSON } from '../../src/model/save.js';
+import { assertLegal, hit, inDoorway, doorZones, plan, random, randomEdit, randomHouse, rectOf } from './helpers.js';
+
+const room = (house, id) => house.rooms.find((r) => r.id === id);
+const item = (house, id) => house.items.find((i) => i.id === id);
+
+test('the catalogue has the milestone contents and every default paint exists', () => {
+  assert.deepEqual(ROOM_TYPES.map((t) => t.id), ['bedroom', 'kitchen', 'living', 'bathroom', 'gameroom']);
+  assert.deepEqual(ITEMS.map((i) => i.kind), ['bed', 'sofa', 'table', 'lamp', 'toilet', 'arcade']);
+  for (const t of ROOM_TYPES) assert.ok(paint(t.wall) && paint(t.floor));
+  for (const p of PAINTS) assert.match(p.color, /^#[0-9a-f]{6}$/);
+  for (const i of ITEMS) assert.ok(Number.isInteger(i.w * 2) && Number.isInteger(i.d * 2));
+  assert.equal(new Set(ROOM_TYPES.map((t) => t.wall)).size, ROOM_TYPES.length);
+});
+
+test('every item kind fits in the smallest room', () => {
+  for (const { kind } of ITEMS) assert.ok(h.addItem(plan([[0, 0, 3, 3]]), kind, 'r1').id, kind);
+});
+
+test('the first room goes to the origin and later rooms join the house with a doorway', () => {
+  for (let seed = 1; seed <= 30; seed++) {
+    const rng = random(seed);
+    let house = h.createHouse();
+    for (let n = 0; n < 15; n++) {
+      const near = n > 0 && rng.next() < 0.6 ? rng.pick(house.rooms).id : undefined;
+      const added = h.addRoom(house, rng.pick(ROOM_TYPES).id, near);
+      house = added.house;
+      if (n === 0) assert.deepEqual([house.rooms[0].x, house.rooms[0].z], [0, 0]);
+      else assert.ok(doors(house).some((d) => d.a === added.id || d.b === added.id));
+      assert.equal(groups(house).length, 1);
+    }
+    assertLegal(house);
+  }
+});
+
+test('addRoom joins `near` when there is space, and another room when there is not', () => {
+  const row = plan([[0, 0, 4, 4], [4, 0, 4, 4], [30, 30, 4, 4]]);
+  const joined = h.addRoom(row, 'bedroom', 'r3');
+  assert.ok(doors(joined.house).some((d) => d.a === 'r3' && d.b === joined.id));
+  // r1 is walled in on all sides.
+  const ring = plan([[0, 0, 3, 3], [-3, -3, 9, 3], [-3, 3, 9, 3], [-3, 0, 3, 3], [3, 0, 3, 3]]);
+  const outside = h.addRoom(ring, 'bedroom', 'r1');
+  assert.equal(groups(outside.house).length, 1);
+  assertLegal(outside.house);
+});
+
+test('rooms can still be added at the edge of the world', () => {
+  for (const [x, z] of [[-200, -200], [196, 196], [-200, 196], [196, 0]]) {
+    const { house } = h.addRoom(plan([[x, z, 4, 4]]), 'living');
+    assert.equal(doors(house).length, 1);
+    assert.deepEqual(fromJSON(toJSON(house)), house);
+  }
+});
+
+test('snapRoom gives the nearest free spot, or a doorway spot at most 1.5 further away', () => {
+  for (let seed = 1; seed <= 60; seed++) {
+    const rng = random(seed);
+    const house = randomHouse(rng, rng.int(1, 7), 0);
+    const moving = rng.pick(house.rooms);
+    const others = house.rooms.filter((r) => r !== moving);
+    const [x, z] = [rng.between(-20, 20), rng.between(-20, 20)];
+    let free = Infinity;
+    let joined = Infinity;
+    for (let px = -40; px <= 40; px++) {
+      for (let pz = -40; pz <= 40; pz++) {
+        const ox = others.map((o) => Math.min(px + moving.w, o.x + o.w) - Math.max(px, o.x));
+        const oz = others.map((o) => Math.min(pz + moving.d, o.z + o.d) - Math.max(pz, o.z));
+        if (ox.some((v, i) => v > 0 && oz[i] > 0)) continue;
+        const away = Math.hypot(px - x, pz - z);
+        free = Math.min(free, away);
+        if (ox.some((v, i) => (v === 0 && oz[i] >= 2) || (oz[i] === 0 && v >= 2))) joined = Math.min(joined, away);
+      }
+    }
+    const spot = h.snapRoom(house, moving.id, x, z);
+    const expected = joined <= free + 1.5 ? joined : free;
+    assert.ok(Math.abs(Math.hypot(spot.x - x, spot.z - z) - expected) < 1e-9, `seed ${seed}`);
+    assert.deepEqual(h.snapRoom(house, moving.id, spot.x, spot.z), spot, 'snapping a snapped spot keeps it');
+    const moved = h.moveRoom(house, moving.id, x, z);
+    assert.deepEqual([room(moved, moving.id).x, room(moved, moving.id).z], [spot.x, spot.z]);
+  }
+});
+
+test('snapItem gives the nearest legal spot in any room', () => {
+  for (let seed = 1; seed <= 60; seed++) {
+    const rng = random(seed);
+    const house = randomHouse(rng, rng.int(1, 5), 12);
+    const moving = rng.pick(house.items);
+    const [x, z] = [rng.between(-12, 12), rng.between(-12, 12)];
+    const blocked = [...doorZones(house), ...house.items.filter((i) => i !== moving).map((i) => rectOf(house, i))];
+    let nearest = Infinity;
+    for (const r of house.rooms) {
+      for (let ix = 0; ix <= r.w; ix += 0.5) {
+        for (let iz = 0; iz <= r.d; iz += 0.5) {
+          const rect = rectOf(house, { ...moving, roomId: r.id, x: ix, z: iz });
+          const inside = rect.x0 >= r.x + 0.2 && rect.x1 <= r.x + r.w - 0.2 && rect.z0 >= r.z + 0.2 && rect.z1 <= r.z + r.d - 0.2;
+          if (inside && !blocked.some((b) => hit(b, rect))) nearest = Math.min(nearest, Math.hypot(r.x + ix - x, r.z + iz - z));
+        }
+      }
+    }
+    const spot = h.snapItem(house, moving.id, x, z);
+    const r = room(house, spot.roomId);
+    if (nearest < Infinity) assert.ok(Math.abs(Math.hypot(r.x + spot.x - x, r.z + spot.z - z) - nearest) < 1e-9, `seed ${seed}`);
+    assert.deepEqual(h.snapItem(house, moving.id, r.x + spot.x, r.z + spot.z), spot, 'snapping a snapped spot keeps it');
+    assertLegal(h.moveItem(house, moving.id, x, z));
+  }
+});
+
+test('snapping is legal for very far and very small finite input', () => {
+  const house = randomHouse(random(7), 6, 20);
+  const values = [0, -0, 1e-300, 1e6, -1e6, 1e300, -1e300, Number.MAX_VALUE, -Number.MAX_VALUE, 0.5, 2.5];
+  for (const x of values) {
+    for (const z of values) {
+      const movedRoom = h.moveRoom(house, house.rooms[2].id, x, z);
+      const movedItem = h.moveItem(house, house.items[3].id, x, z);
+      assertLegal(movedRoom);
+      assertLegal(movedItem);
+      assert.deepEqual(fromJSON(toJSON(movedRoom)), movedRoom);
+      assert.equal(movedItem.items.length, house.items.length);
+    }
+  }
+});
+
+test('placed items keep out of doorways, and addItem reports a full room', () => {
+  for (let seed = 1; seed <= 20; seed++) {
+    const rng = random(seed);
+    let house = randomHouse(rng, 4, 0);
+    for (const r of house.rooms) {
+      const { kind } = rng.pick(ITEMS);
+      for (let n = 0; ; n++) {
+        assert.ok(n < 400);
+        const added = h.addItem(house, kind, r.id);
+        if (added.id === null) {
+          assert.equal(added.house, house);
+          break;
+        }
+        assert.ok(!inDoorway(added.house, item(added.house, added.id)));
+        house = added.house;
+      }
+    }
+    assertLegal(house);
+    for (const i of house.items) assert.ok(!inDoorway(house, i));
+  }
+});
+
+test('items added without a position leave space for more', () => {
+  let house = h.addRoom(h.createHouse(), 'bedroom').house;
+  for (const kind of ['bed', 'arcade', 'lamp']) {
+    const added = h.addItem(house, kind, 'r1');
+    assert.ok(added.id, kind);
+    house = added.house;
+  }
+  assert.deepEqual([house.items[0].x, house.items[0].z], [1, 1.5]);
+});
+
+test('an item where a new doorway appears is nudged out of the way', () => {
+  const house = plan([[0, 0, 5, 5], [20, 0, 5, 5]], [['table', 1, 4, 2.5]]);
+  const joined = h.moveRoom(house, 'r2', 5, 0);
+  assert.equal(doors(joined).length, 1);
+  assert.equal(joined.items.length, 1);
+  assert.ok(!inDoorway(joined, joined.items[0]));
+  assertLegal(joined);
+});
+
+test('when a full room gets a doorway, all its items stay', () => {
+  let house = plan([[0, 0, 3, 3], [20, 0, 4, 4]]);
+  for (let added; (added = h.addItem(house, 'lamp', 'r1')).id; ) house = added.house;
+  assert.equal(house.items.length, 25);
+  const joined = h.moveRoom(house, 'r2', 3, 0);
+  assert.equal(doors(joined).length, 1);
+  assert.equal(joined.items.length, 25);
+  assertLegal(joined);
+});
+
+test('crowded rooms keep all furniture legal through new doorways and new sizes', () => {
+  for (let seed = 1; seed <= 300; seed++) {
+    const rng = random(seed);
+    const [w, d] = [rng.int(3, 5), rng.int(3, 5)];
+    let house = plan([[0, 0, w, d]]);
+    for (let n = 0; n < 25; n++) {
+      const added = h.addItem(house, rng.pick(ITEMS).kind, 'r1', rng.between(0, w), rng.between(0, d));
+      house = added.id && rng.next() < 0.4 ? h.rotateItem(added.house, added.id) : added.house;
+    }
+    const kinds = house.items.map((i) => [i.id, i.kind]);
+    for (let n = 0; n < 4; n++) {
+      house = h.addRoom(house, 'bedroom', 'r1').house;
+      for (const next of [house, h.resizeRoom(house, 'r1', { w: rng.int(3, 6), d: rng.int(3, 6) })]) {
+        assertLegal(next);
+        assert.deepEqual(next.items.map((i) => [i.id, i.kind]), kinds);
+      }
+    }
+  }
+});
+
+test('rotating finds a near spot, and leaves the house alone when nothing fits', () => {
+  const tight = plan([[0, 0, 4, 3]], [['bed', 1, 1, 1.5], ['bed', 1, 3, 1.5]]);
+  const same = h.rotateItem(tight, 'i101');
+  assert.deepEqual(same.items, tight.items);
+  const roomy = plan([[0, 0, 5, 4]], [['bed', 1, 1, 1.5]]);
+  const turned = h.rotateItem(roomy, 'i101');
+  assert.deepEqual(turned.items[0], { ...roomy.items[0], x: 1.5, z: 1.5, rot: 1 });
+});
+
+test('resizing keeps furniture in place, stops at neighbours, and refuses when furniture does not fit', () => {
+  const house = plan([[0, 0, 5, 5], [7, 0, 4, 5]], [['lamp', 1, 4.5, 4.5]]);
+  const west = h.resizeRoom(house, 'r1', { x: -2, w: 7 });
+  assert.deepEqual([west.rooms[0].x, west.rooms[0].w], [-2, 7]);
+  assert.deepEqual(rectOf(west, west.items[0]), rectOf(house, house.items[0]));
+  const east = h.resizeRoom(house, 'r1', { w: 10 });
+  assert.equal(east.rooms[0].w, 7);
+  const small = h.resizeRoom(house, 'r1', { w: 3, d: 3 });
+  assert.equal(small.items.length, 1);
+  assertLegal(small);
+  // The west edge dragged past the east edge leaves the east edge where it is.
+  const past = h.resizeRoom(plan([[0, 0, 5, 5]]), 'r1', { x: 9, w: -4 });
+  assert.deepEqual([past.rooms[0].x, past.rooms[0].w], [2, 3]);
+
+  let full = h.addRoom(h.createHouse(), 'bedroom').house;
+  for (let added; (added = h.addItem(full, 'table', 'r1')).id; ) full = added.house;
+  assert.equal(full.items.length, 4);
+  assert.equal(h.resizeRoom(full, 'r1', { w: 3 }), full);
+});
+
+test('edits that change nothing return the same house', () => {
+  const house = randomHouse(random(3), 4, 8);
+  const [r] = house.rooms;
+  assert.equal(h.moveRoom(house, r.id, r.x, r.z), house);
+  assert.equal(h.resizeRoom(house, r.id, {}), house);
+  assert.equal(h.paintRoom(house, r.id, { wall: r.wall }), house);
+  const [i] = house.items;
+  const home = room(house, i.roomId);
+  assert.equal(h.moveItem(house, i.id, home.x + i.x, home.z + i.z), house);
+});
+
+test('removeRoom takes its items along and leaves the others', () => {
+  const house = plan([[0, 0, 4, 4], [4, 0, 4, 4]], [['lamp', 1, 0.5, 0.5], ['lamp', 2, 0.5, 0.5]]);
+  const left = h.removeRoom(house, 'r1');
+  assert.deepEqual(left.items.map((i) => i.id), ['i102']);
+  assert.equal(h.removeRoom(left, 'r2').rooms.length, 0);
+});
+
+test('itemRect matches the rotated footprint for placed and previewed items', () => {
+  const house = randomHouse(random(5), 4, 20);
+  for (const i of house.items) {
+    for (const rot of [0, 1, 2, 3]) {
+      const shown = { ...i, rot, x: i.x + 0.5 };
+      assert.deepEqual(h.itemRect(house, shown), rectOf(house, shown));
+    }
+  }
+});
+
+test('random edits keep houses legal, keep furniture, and survive saving', () => {
+  const counts = {};
+  for (let seed = 1; seed <= 150; seed++) {
+    const rng = random(seed);
+    let house = randomHouse(rng, rng.int(1, 8), rng.int(0, 25));
+    for (let n = 0; n < 40; n++) {
+      const before = JSON.stringify(house);
+      const { kind, next, room: r } = randomEdit(rng, house);
+      assert.equal(JSON.stringify(house), before, 'the old house is untouched');
+      if (next !== house) counts[kind] = (counts[kind] ?? 0) + 1;
+      assertLegal(next);
+      assert.deepEqual(fromJSON(toJSON(next)), next);
+      if (['addRoom', 'moveRoom', 'resizeRoom', 'paintRoom', 'moveItem', 'rotateItem'].includes(kind)) {
+        assert.deepEqual(next.items.map((i) => [i.id, i.kind]), house.items.map((i) => [i.id, i.kind]), kind);
+      }
+      if (kind === 'removeRoom') assert.equal(next.items.length, house.items.filter((i) => i.roomId !== r.id).length);
+      if (kind === 'addRoom' && next !== house && house.rooms.length) {
+        const id = next.rooms.at(-1).id;
+        assert.ok(doors(next).some((d) => d.a === id || d.b === id));
+      }
+      house = next;
+    }
+  }
+  for (const kind of ['addRoom', 'moveRoom', 'resizeRoom', 'removeRoom', 'paintRoom', 'addItem', 'moveItem', 'rotateItem', 'removeItem']) {
+    assert.ok(counts[kind] > 50, `${kind} changed the house ${counts[kind]} times`);
+  }
+});
+
+test('houses cannot be changed in place', () => {
+  const house = randomHouse(random(9), 3, 6);
+  const walk = (value) => {
+    if (value === null || typeof value !== 'object') return;
+    assert.ok(Object.isFrozen(value));
+    for (const key of Reflect.ownKeys(value)) walk(value[key]);
+  };
+  for (const value of [house, doors(house), ROOM_TYPES, ITEMS, PAINTS]) walk(value);
+});
+
+test('dragging in a mansion fits easily in a frame', () => {
+  const rng = random(11);
+  let house = randomHouse(rng, 30, 100);
+  while (house.items.length < 200) {
+    const r = rng.pick(house.rooms);
+    house = h.addItem(house, 'lamp', r.id, rng.between(0, r.w), rng.between(0, r.d)).house;
+  }
+  const start = performance.now();
+  for (let n = 0; n < 200; n++) {
+    h.snapRoom(house, rng.pick(house.rooms).id, rng.between(-25, 25), rng.between(-25, 25));
+    h.snapItem(house, rng.pick(house.items).id, rng.between(-25, 25), rng.between(-25, 25));
+  }
+  // Generous, so that a busy computer does not fail it; typical times are well under 1 ms.
+  assert.ok((performance.now() - start) / 400 < 8);
+});
