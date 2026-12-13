@@ -84,7 +84,7 @@ test('the file has a name that can be read and that every phone takes', async ()
   }
   for (const [name, file] of [
     ['My house', 'Crea-live My house.json'], ['Zoë’s “Castle”', 'Crea-live Zoë s Castle.json'], ['a/b\\c', 'Crea-live a b c.json'],
-    ['🏰', 'Crea-live house.json'], ['家', 'Crea-live 家.json'], ['x'.repeat(500), `Crea-live ${'x'.repeat(40)}.json`],
+    ['🏰', 'Crea-live house.json'], ['家', 'Crea-live 家.json'], ['x'.repeat(500), `Crea-live ${'x'.repeat(40)}.json`], [`${'x'.repeat(50)}yz 12`, `Crea-live ${'x'.repeat(30)}xxxxxyz 12.json`],
   ]) assert.equal((await download({ ...createHouse(), name })).name, file);
 });
 

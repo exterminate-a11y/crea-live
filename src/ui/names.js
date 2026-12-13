@@ -3,7 +3,8 @@
 
 import { WORDS } from './words.js';
 
-const nameOf = ({ name }) => name || WORDS.noNameHouse;
+/** The name a house has itself, for where it is typed and for older copies. */
+export const nameOf = ({ name }) => name || WORDS.noNameHouse;
 
 /**
  * `labels(id)` for what `houses()` of the session gives, no two the same. The removed house is counted in its

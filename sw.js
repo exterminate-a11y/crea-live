@@ -3,7 +3,7 @@
 // old version is open any more; skipWaiting would break that.
 
 // --- written by tools/make-sw.mjs ---
-const VERSION = '5f2d542285e181b5';
+const VERSION = '838a517f37f4a29e';
 const FILES = {
   'css/app.css': 'fec0ca0074137686b52f3cda93991782df20b81678c8b8fb80ac0de6deaf1050',
   'icons/icon-180.png': '8b50e2d0414f6d4122adf4629b988fa449896f9648a765abcf57dc401cbdb00e',
@@ -24,14 +24,14 @@ const FILES = {
   'src/model/store.js': 'e3e6691d8b193a14e49bb6701da18a8545b5b1546fbf545f4896954c993427db',
   'src/model/walk.js': '43cb63cc982abd0f8564809b957fc0057dd7bea403d6195c4bef6b9d1fc8260d',
   'src/offline.js': '399695e463df076245c39e4224b4b68f7f0df81d9bf4cc79549312df37f8c1ec',
-  'src/ui/app.js': '1e2a3ac241fba69f2a1822af53988d17cf2bba995775ddbe8d7fc89d594058e7',
-  'src/ui/copies.js': 'c9318b489e1d5abb1ba5fff8c0c436a838214553e775056764886a9242a7f9a9',
+  'src/ui/app.js': '1f8adeaded857b2d60bb2341c79be8dd933bfcfca6fc9cd02304bd45cf537734',
+  'src/ui/copies.js': '2fe895249113363c7345916fc84302f36b898e8dbd7abc91274508efb499a2a3',
   'src/ui/dom.js': '63418dc2d6320767f2cd96121ac2f85906c29fbb43bb6e96069586e215b5ffa8',
   'src/ui/gestures.js': 'd7f5b57d767d1b4bd45de1f60a22ece4483c17b414644930bbbf3e98490f02b1',
   'src/ui/groups.js': '1bbd75eb2e5c73708b77c7bcebaec13267bf004a378af14a7988b9820392dbd5',
-  'src/ui/houses.js': 'f57ef854550a52cea4ed68824bb4e70008993acb9c1689d30da6a3e245d17718',
+  'src/ui/houses.js': '6319bd7a1b209ceafa897a382caa28eb45579cbfd15799a2326629be554c7e67',
   'src/ui/loop.js': '5fff3b0d77c7c8e6d769f3a9791062fb551fdbd83c56ab2997c8723a96b9be8e',
-  'src/ui/names.js': 'f3014f437a01604d179d5b9af0905b651b8bf9e351234af34848a1c5b9e9edfa',
+  'src/ui/names.js': '7ab0aa20869a17810d471fcdd4bcd6664f775ba8e18f933bd628026e29e88439',
   'src/ui/overlay.js': 'a5192c64f28655c651f0b53b81688302c600cd6cb366d4a752a7585010b22ec7',
   'src/ui/plan.js': '7bb03e90dccea05e8d265e3350ca70dbcb6d03ef3c939077caa599a33c8ae338',
   'src/ui/session.js': '62381ae50c93bb8355b1b19d766cbc0fe0434e16f42756f1312f5f6710b5986a',

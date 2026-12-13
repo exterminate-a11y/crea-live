@@ -157,7 +157,7 @@ export function startApp(view) {
   // Bottom bar
   const tools = {
     rooms: button('tool', '🏠', 'Rooms', press(() => pickTool('rooms')), 'Rooms'),
-    stuff: button('tool', '🪑', 'Furniture', press(() => pickTool('stuff')), 'Stuff'),
+    stuff: button('tool', '🪑', 'Stuff', press(() => pickTool('stuff')), 'Stuff'),
     paint: button('tool', '🎨', 'Paint', press(() => pickTool('paint')), 'Paint'),
   };
   const add = button('add', '➕', 'Add a room', press(() => openSheet(session.state.tool)), 'Add');
@@ -214,8 +214,8 @@ export function startApp(view) {
   // Card sheets
   const cards = el('div', 'cards scroll');
   const roomGroups = new Map(); // room id -> the group last used for it
-  const tabs = new Map(GROUPS.map((g) => [g.id, button('tab', g.icon, `${g.label} furniture`, press(() => showGroup(g.id)), g.label)]));
-  const tabRow = el('div', 'tabs scroll', { role: 'group', 'aria-label': 'Kinds of furniture' }, ...tabs.values());
+  const tabs = new Map(GROUPS.map((g) => [g.id, button('tab', g.icon, `${g.label} stuff`, press(() => showGroup(g.id)), g.label)]));
+  const tabRow = el('div', 'tabs scroll', { role: 'group', 'aria-label': 'Kinds of stuff' }, ...tabs.values());
   const sheet = el('section', 'sheet', { 'aria-label': 'Pick one' },
     el('div', 'head', {}, tabRow, button('round close', '✕', 'Close', () => closeSheet())), cards);
   const shade = el('div', 'shade', { hidden: '', click: () => closeSheet() });
@@ -386,7 +386,7 @@ export function startApp(view) {
     timeBtn.setAttribute('aria-label', night ? 'Make it day' : 'Make it night');
     timeBtn.children[0].textContent = night ? '☀️' : '🌙';
     timeBtn.classList.toggle('night', night);
-    add.setAttribute('aria-label', s.tool === 'stuff' ? 'Add furniture' : 'Add a room');
+    add.setAttribute('aria-label', s.tool === 'stuff' ? 'Add stuff' : 'Add a room');
     add.classList.toggle('pulse', s.empty);
     startHint.hidden = walking || !s.empty;
   }

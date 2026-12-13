@@ -6,11 +6,13 @@ import { WORDS } from './words.js';
 
 const MAX_BYTES = 500 * 1024; // far more than any house somebody builds by hand
 const MAX_NAME = 40; // characters of the house's name in the file name; phones allow 255 bytes in all
+const END = 10; // of those for the end, where the number of a house is that has the same name as another one
 
-/** A file name from a house name, with only what every phone and computer allows in one. */
+/** A file name from a house name, with only what every phone and computer allows in one, and shortened in the middle. */
 function fileName(name) {
-  const plain = name.replace(/[^\p{L}\p{M}\p{N}-]+/gu, ' ').trim();
-  return `${WORDS.copyName(Array.from(plain).slice(0, MAX_NAME).join('').trim())}.json`;
+  const all = Array.from(name.replace(/[^\p{L}\p{M}\p{N}-]+/gu, ' ').trim());
+  const some = all.length > MAX_NAME ? [...all.slice(0, MAX_NAME - END), ...all.slice(-END)] : all;
+  return `${WORDS.copyName(some.join(''))}.json`;
 }
 
 /** Hands the browser a file with the house, called after `name`. False when it would be too big to open again. */

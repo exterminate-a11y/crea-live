@@ -288,7 +288,7 @@ test('turning the phone after the app came close to a room frames that room agai
   finger('pointerup', 1, p.x, p.y);
   closeUps.length = 0;
   framed = 0;
-  click('Furniture');
+  click('Stuff');
   const { id } = saved().rooms[0];
   assert.deepEqual(closeUps, [id]);
   size(HEIGHT, WIDTH);
@@ -319,8 +319,8 @@ const groupButton = (id) => classed('tabs').children[GROUPS.findIndex((g) => g.i
 const openGroup = (id) => { clock += 1000; fire(groupButton(id), 'click'); clock += 1000; };
 
 test('furniture cards come one group at a time, starting with the one that suits the room', () => {
-  click('Furniture');
-  click('Add furniture');
+  click('Stuff');
+  click('Add stuff');
   assert.equal(classed('tabs').hidden, false);
   assert.equal(groupButton('sleep').attrs['aria-pressed'], 'true');
   for (const { id } of GROUPS) {
@@ -329,14 +329,14 @@ test('furniture cards come one group at a time, starting with the one that suits
     assert.deepEqual(GROUPS.filter((g) => groupButton(g.id).attrs['aria-pressed'] === 'true').map((g) => g.id), [id]);
   }
   click('Close');
-  click('Add furniture');
+  click('Add stuff');
   assert.equal(groupButton(GROUPS.at(-1).id).attrs['aria-pressed'], 'true', 'the last group is still open');
   click('Close');
 });
 
 test('furniture can be added, turned and deleted from the buttons', () => {
-  click('Furniture');
-  click('Add furniture');
+  click('Stuff');
+  click('Add stuff');
   openGroup('live');
   click('Lamp');
   assert.equal(saved().items.length, 1);
@@ -347,8 +347,8 @@ test('furniture can be added, turned and deleted from the buttons', () => {
 });
 
 test('furniture level with the top buttons still has its own buttons', () => {
-  click('Furniture');
-  click('Add furniture');
+  click('Stuff');
+  click('Add stuff');
   openGroup('live');
   click('Lamp');
   const [lamp] = saved().items;
@@ -561,8 +561,8 @@ test('a swipe from the day and night button looks around like one beside it, als
 });
 
 test('frames keep coming for pets while the walker stands still, and stop when the app is hidden or the walk ends', () => {
-  click('Furniture');
-  click('Add furniture');
+  click('Stuff');
+  click('Add stuff');
   openGroup('fun');
   click('Dog');
   click('Walk in my house');
@@ -637,18 +637,18 @@ test('my houses: the list, a new house in one tap, and back in one tap', () => {
 
 test('the furniture group last used for a room does not carry over to the room with the same id in another house', () => {
   const pressed = () => GROUPS.find((g) => groupButton(g.id).attrs['aria-pressed'] === 'true').id;
-  click('Furniture');
-  click('Add furniture');
+  click('Stuff');
+  click('Add stuff');
   openGroup('fun');
   click('Close');
-  click('Add furniture');
+  click('Add stuff');
   assert.equal(pressed(), 'fun');
   click('Close');
   click('My houses');
   open('House 2');
   assert.equal(saved().rooms[0].id, 'r1');
-  click('Furniture');
-  click('Add furniture');
+  click('Stuff');
+  click('Add stuff');
   assert.equal(pressed(), 'cook');
   click('Close');
 });
@@ -1059,6 +1059,21 @@ test('houses with the same name are told apart on every page and in file names, 
   click('Go back');
 });
 
+test('every button with a word on it is also read aloud with that word', () => {
+  click('My houses');
+  let count = 0;
+  for (const node of nodes().filter((n) => n.tag === 'button' && n.attrs['aria-label'])) {
+    const words = textsIn(node).slice(1).join(' ');
+    if (!words) continue;
+    count++;
+    const [spoken, shown] = [node.attrs['aria-label'], words].map((text) => text.toLowerCase());
+    if (spoken === 'back to building') assert.equal(shown, 'build');
+    else assert.ok(spoken.includes(shown), `${words}: ${spoken}`);
+  }
+  assert.ok(count > 15, `only ${count} buttons`);
+  click('Go back');
+});
+
 test('the reminder about the home screen only shows in Safari on an iPhone, below the houses', () => {
   const shown = () => {
     click('My houses');
@@ -1162,8 +1177,8 @@ test('a finger on the glass and open cards do no harm when another tab saves', (
   assert.equal(labelled('Delete').hidden, true);
   assert.equal(JSON.stringify(saved()), now);
 
-  click('Furniture');
-  click('Add furniture');
+  click('Stuff');
+  click('Add stuff');
   assert.equal(classed('sheet').hidden, false);
   elsewhere((house) => house.rooms.reduce((left, room) => removeRoom(left, room.id), house));
   now = JSON.stringify(saved());

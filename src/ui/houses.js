@@ -4,7 +4,7 @@
 
 import { el, button } from './dom.js';
 import { readCopy, saveCopy } from './copies.js';
-import { labelsFor } from './names.js';
+import { labelsFor, nameOf } from './names.js';
 import { planOf } from './plan.js';
 import { WORDS } from './words.js';
 
@@ -21,8 +21,6 @@ function plan(house) {
   if (!house.rooms.length) box.append(el('span', 'icon', { text: '🌱' }));
   return box;
 }
-
-const nameOf = ({ name }) => name || WORDS.noNameHouse;
 
 /** Nothing of it was ever stored, so it keeps its id; when it is gone, another house took its place. */
 const untouched = ({ kept, house }) => !kept && !house?.rooms.length;
@@ -212,7 +210,7 @@ export function createHousesScreen({ session, press, lock, tell }) {
       type: 'text', maxlength: '24', 'aria-label': WORDS.naming,
       autocomplete: 'off', autocorrect: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'done',
     });
-    input.value = nameOf(entry);
+    input.value = nameOf(entry); // not the label, or OK would make its number part of the name
     const done = () => {
       input.blur(); // closes the keyboard
       showList();
