@@ -84,8 +84,13 @@ test('the file has a name that can be read and that every phone takes', async ()
   }
   for (const [name, file] of [
     ['My house', 'Crea-live My house.json'], ['Zoë’s “Castle”', 'Crea-live Zoë s Castle.json'], ['a/b\\c', 'Crea-live a b c.json'],
-    ['🏰', 'Crea-live house.json'], ['家', 'Crea-live 家.json'], ['x'.repeat(500), `Crea-live ${'x'.repeat(40)}.json`], [`${'x'.repeat(50)}yz 12`, `Crea-live ${'x'.repeat(30)}xxxxxyz 12.json`],
+    ['🏰', 'Crea-live house.json'], ['❤\uFE0F', 'Crea-live \uFE0F.json'], ['a-b', 'Crea-live a-b.json'], ['家', 'Crea-live 家.json'], ['x'.repeat(500), `Crea-live ${'x'.repeat(40)}.json`], [`${'x'.repeat(50)}yz 12`, `Crea-live ${'x'.repeat(30)}xxxxxyz 12.json`],
   ]) assert.equal((await download({ ...createHouse(), name })).name, file);
+  // Houses that get the same file name in spite of their different names.
+  const long = `${'x'.repeat(45)} 2 2 2 2 2`;
+  for (const [one, other] of [['No.1', 'No 1!'], [long, `${long} 2`]]) {
+    assert.equal((await download({ ...createHouse(), name: one })).name, (await download({ ...createHouse(), name: other })).name);
+  }
 });
 
 test('a file over 500 KB is refused without reading it; one of exactly that size is read', async () => {

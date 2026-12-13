@@ -7,7 +7,7 @@ import { createHouseScene } from '../../src/view/scene.js';
 import { labelsFor } from '../../src/ui/names.js';
 import { WORDS } from '../../src/ui/words.js';
 import { createStore } from '../../src/model/store.js';
-import { GROUPS, ITEMS, PAINTS, PATTERNS } from '../../src/model/catalog.js';
+import { GROUPS, ITEMS, PAINTS, PATTERNS, ROOM_TYPES } from '../../src/model/catalog.js';
 import { toJSON } from '../../src/model/save.js';
 import { addRoom, createHouse, removeRoom, renameHouse } from '../../src/model/house.js';
 
@@ -1059,19 +1059,47 @@ test('houses with the same name are told apart on every page and in file names, 
   click('Go back');
 });
 
-test('every button with a word on it is also read aloud with that word', () => {
+test('every button with a word on it is also read aloud with that word, on every page and sheet', () => {
+  const seen = new Set();
+  const look = () => {
+    for (const node of nodes().filter((n) => n.tag === 'button' && n.attrs['aria-label'])) {
+      const words = textsIn(node).slice(1).join(' '); // without the icon
+      if (!words) continue;
+      seen.add(words);
+      const spoken = node.attrs['aria-label'];
+      assert.ok(spoken.toLowerCase().includes(words.toLowerCase()), `${words}: ${spoken}`);
+    }
+  };
   click('My houses');
-  let count = 0;
-  for (const node of nodes().filter((n) => n.tag === 'button' && n.attrs['aria-label'])) {
-    const words = textsIn(node).slice(1).join(' ');
-    if (!words) continue;
-    count++;
-    const [spoken, shown] = [node.attrs['aria-label'], words].map((text) => text.toLowerCase());
-    if (spoken === 'back to building') assert.equal(shown, 'build');
-    else assert.ok(spoken.includes(shown), `${words}: ${spoken}`);
-  }
-  assert.ok(count > 15, `only ${count} buttons`);
+  look();
+  click(WORDS.remove);
+  look();
+  click(WORDS.keepIt);
+  click('Change the name');
+  look();
   click('Go back');
+  click(WORDS.grownUps);
+  look();
+  click('Go back');
+  click('Go back');
+  click('Rooms');
+  click('Add a room');
+  look();
+  click('Close');
+  click('Stuff');
+  click('Add stuff');
+  for (const { label } of GROUPS) {
+    click(`${label} stuff`);
+    look();
+  }
+  click('Close');
+  click('Rooms');
+  const expected = [
+    'Walk', 'Build', 'OK', 'Rooms', 'Stuff', 'Paint', 'Add', 'Walls', 'Floor',
+    WORDS.newHouse, WORDS.grownUps, WORDS.keepIt, WORDS.remove, WORDS.openCopy, WORDS.saveCopy(saved().name),
+    ...[...GROUPS, ...ROOM_TYPES, ...ITEMS].map(({ label }) => label),
+  ];
+  assert.deepEqual(expected.filter((words) => !seen.has(words)), [], 'all of them were looked at');
 });
 
 test('the reminder about the home screen only shows in Safari on an iPhone, below the houses', () => {
