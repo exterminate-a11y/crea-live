@@ -28,14 +28,23 @@ function folder(t) {
   return root;
 }
 
-test('the files of the app are served, and sw.js only for trying the offline copy', async (t) => {
+test('the files of the app are served, and the real sw.js only for trying the offline copy', async (t) => {
   const root = folder(t);
   for (const [url, file] of [['/', 'index.html'], ['/index.html', 'index.html'], ['/src/main.js?x=1', 'src/main.js'], ['/src/inside.js', 'src/main.js'], ['/css/app.css', 'css/app.css']]) {
     const { status, body, headers } = await ask(answerFrom(root, false), url);
     assert.deepEqual([status, body, headers['cache-control']], [200, `text of app/${file}`, 'no-store'], url);
   }
   assert.equal((await ask(answerFrom(root, false), '/src/main.js')).headers['content-type'], 'text/javascript; charset=utf-8');
-  assert.equal((await ask(answerFrom(root, false), '/sw.js')).status, 404);
+  const { status, headers, body } = await ask(answerFrom(root, false), '/sw.js');
+  assert.deepEqual([status, headers['content-type'], headers['cache-control']], [200, 'text/javascript; charset=utf-8', 'no-store']);
+  const done = [];
+  const on = {};
+  const self = { addEventListener: (type, fn) => { on[type] = fn; }, skipWaiting: () => done.push('skip'), registration: { unregister: () => done.push('leave') } };
+  new Function('self', body)(self);
+  assert.deepEqual(Object.keys(on), ['install', 'activate'], 'it answers no requests');
+  on.install();
+  on.activate();
+  assert.deepEqual(done, ['skip', 'leave'], 'it takes the place of an earlier one and goes');
   assert.equal((await ask(answerFrom(root, true), '/sw.js')).body, 'text of app/sw.js');
 });
 

@@ -65,14 +65,17 @@ test('the last removed house can be put back in its place', () => {
   const store = createStore(storage);
   assert.deepEqual(store.remove('a'), OK);
   assert.deepEqual(ids(storage), ['b', 'c']);
-  assert.deepEqual(store.removed(), { id: 'a', name: a.name, house: a });
+  assert.deepEqual(store.removed(), { id: 'a', name: a.name, house: a, place: 0 });
   assert.deepEqual(store.open('a'), { house: null, problem: 'missing' });
   assert.deepEqual(store.remove('a'), { ok: false, problem: 'missing' });
   assert.deepEqual(store.remove('b'), OK);
+  assert.equal(store.removed().place, 0, 'a house that cannot come back does not count');
   assert.match(storage.data.get(keyOf('a')), /^\d+ \d{4} gone$/, 'only the last one is kept');
   assert.deepEqual(createStore(storage).restore(), { ok: true, problem: null, id: 'b' });
   assert.equal(store.removed(), null);
   assert.deepEqual(houses(storage), [b, c]);
+  assert.deepEqual(store.remove('c'), OK);
+  assert.equal(store.removed().place, 1);
 });
 
 test('when the open house is removed, load gives the newest one that can be read', () => {
@@ -103,7 +106,7 @@ test('a house that cannot be read is listed, stays as it is, and can be removed 
       assert.deepEqual(store.save(c), OK);
       assert.equal(storage.data.get(keyOf('odd')), text);
       assert.deepEqual(store.remove('odd'), OK);
-      assert.deepEqual(store.removed(), { id: 'odd', name, house: null });
+      assert.deepEqual(store.removed(), { id: 'odd', name, house: null, place: 0 });
       assert.deepEqual(store.save({ ...c, id: 'odd' }), { ok: false, problem: 'removed' });
       assert.equal(store.restore().id, 'odd');
       assert.ok(storage.data.get(keyOf('odd')).endsWith(save));

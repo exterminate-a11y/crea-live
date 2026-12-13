@@ -401,13 +401,14 @@ export function createStore(storage) {
       });
     },
 
-    /** `{ id, name, house }` of the last removed house, or null. */
+    /** `{ id, name, house, place }` of the last removed house, or null. `place` is how many of `list()` come before it. */
     removed() {
       return attempt(null, () => {
         const entry = lastRemoved();
         if (!entry) return null;
         const { house } = read(entry.save, entry.id);
-        return { id: entry.id, name: house ? house.name : nameIn(entry.save), house };
+        const place = present().filter((other) => byAge(other, entry) < 0).length;
+        return { id: entry.id, name: house ? house.name : nameIn(entry.save), house, place };
       });
     },
 

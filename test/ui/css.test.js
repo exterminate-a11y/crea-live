@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { BUTTON } from '../../src/ui/overlay.js';
+import { WORDS } from '../../src/ui/words.js';
 
 const source = readFileSync(new URL('../../css/app.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 const CLOSE = { '(': ')', '[': ']', '{': '}' };
@@ -150,6 +151,34 @@ test('what is for the parent is as easy to tap as the rest, and long names stay 
   assert.equal(value('overflow-wrap', ['.copy-save .words'], 320, 568), 'anywhere');
   assert.equal(value('grid-template-columns', ['.older'], 320, 568), '72px minmax(0, 1fr)');
   assert.equal(value('position', ['.home-first', '.houses-words'], 320, 568), undefined, 'the reminder covers nothing');
+});
+
+test('a message on a phone held sideways stays below the top row, and has lines long enough for the longest one', () => {
+  const texts = Object.values(WORDS).flatMap((part) => (typeof part === 'object' ? Object.values(part) : [part])).filter((text) => typeof text === 'string');
+  for (const [width, height] of [[568, 320], [640, 360], [667, 375], [844, 390]]) {
+    const top = value('inset', ['.note'], width, height);
+    assert.match(top, /^calc\(var\(--st\) \+ var\(--btn\) \+ 2 \* var\(--gap\)\) /, 'the top row is a gap, a button and a gap high');
+    assert.equal(value('transform', ['.note'], width, height), 'none');
+    assert.equal(value('margin', ['.note'], width, height), 'auto');
+    const space = height - 56 - 3 * 8;
+    const box = Math.min(parseInt(value('max-width', ['.note'], width, height), 10), width - 16);
+    const letters = Math.floor((box - 40) / 10.5); // a letter is 19 px high and at most about this wide on average
+    for (const text of texts) {
+      const lines = Math.ceil(text.length / letters) + 1; // one more, as lines break between words
+      assert.ok(lines * 23 + 32 + 16 + 56 <= space, `${lines} lines on ${width}x${height}: ${text}`);
+    }
+  }
+  assert.equal(value('top', ['.note'], 320, 568), '50%', 'in the middle on a phone held upright');
+});
+
+test('a passing message on My houses is beside the cross, in the head of the page', () => {
+  const selector = '#ui .houses:not([hidden]) ~ .toast';
+  for (const [width, height] of [[320, 568], [568, 320]]) {
+    assert.equal(value('top', [selector], width, height), 'calc(var(--st) + var(--gap) + 5px)');
+    assert.equal(value('right', [selector], width, height), 'calc(var(--sr) + var(--gap) + var(--btn) + var(--gap))');
+    for (const side of ['left', 'bottom']) assert.equal(value(side, [selector], width, height), 'auto');
+    assert.equal(value('transform', [selector], width, height), 'none');
+  }
 });
 
 test('floor plans have the shape the rooms are worked out for', () => {

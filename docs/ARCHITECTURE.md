@@ -86,7 +86,7 @@ After a room was moved, added or made another size, the items that have to move 
 - `add(house)` -> `{ ok, problem, id }`: puts a house from a file after the others and makes it the one that is open. It keeps its id when no house has it and no removed house has left something under it, and gets a new one otherwise, so it never goes over another house. `id` tells which
 - `setAside(house)` -> `{ ok, problem, id }`: keeps a house that `save` refused, under a new id when its own place is taken. The same house in the list is used instead of a second copy; the same means the same name, rooms and furniture
 - `rename(id, name)` -> `{ ok, problem }`: another name for a house, without opening it
-- `remove(id)` -> `{ ok, problem }`: takes a house away but keeps the last one removed; `removed()` -> `{ id, name, house } | null`, with `name` and `house` as in `list()`; `restore()` -> `{ ok, problem, id }` puts it back
+- `remove(id)` -> `{ ok, problem }`: takes a house away but keeps the last one removed; `removed()` -> `{ id, name, house, place } | null`, with `name` and `house` as in `list()` and in `place` how many houses of the list come before it; `restore()` -> `{ ok, problem, id }` puts it back
 
 `problem` is null, `'damaged'`, `'newer-save'`, `'full'`, `'unavailable'`, `'missing'`, `'removed'` or `'changed'` (another tab has stored a version this store has not read). The single house of the first releases is taken over, and again when an older app saves something new there, unless the same house is in the list already; its old key is only read.
 
@@ -118,6 +118,10 @@ For a file, the session's `openCopy(text)` does the rest: it checks the text wit
 The same page shows "Older copies" when there are any. The first public version had one house, and put a save that was in its way under `crea-live.backup`, `crea-live.backup.2` to `.100` or `crea-live.backup.other-tab`. These keys are only read. A copy with the same name, rooms and furniture as a house in the list, or as a copy before it, is left out. Tapping one opens it with `openCopy`, as one more house; nothing is taken over by itself. One that cannot be read is named with the reason and stays where it is.
 
 Only houses that can be read are offered for saving. The open one is saved as it is on the screen, also when the storage is full. The app cannot see whether the browser kept the file.
+
+### Houses with the same name
+
+Two houses can have the same name, after a copy was opened or when two tabs changed one house. `src/ui/names.js` tells them apart on My Houses and in the names of saved files: the first in the list is shown with its own name, the next as "My house 2", and so on, past names that houses really have. The house itself keeps its name, because the store takes houses with the same name, rooms and furniture for the same one. The removed house is counted in its old place, so no number changes when it goes or comes back. "Older copies" are shown with their own names, a plan and what is in them.
 
 ## View API
 

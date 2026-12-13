@@ -380,6 +380,15 @@ button {
   transition: opacity 0.15s, transform 0.15s;
 }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
+/* Beside the cross of My houses, so that it covers nothing there that is for reading or typing. */
+#ui .houses:not([hidden]) ~ .toast {
+  top: calc(var(--st) + var(--gap) + 5px);
+  right: calc(var(--sr) + var(--gap) + var(--btn) + var(--gap));
+  bottom: auto;
+  left: auto;
+  max-width: calc(100% - var(--sl) - var(--sr) - var(--btn) - 3 * var(--gap));
+  transform: none;
+}
 /* Used when the buttons around the selection are near the top. */
 .toast.low { top: auto; bottom: calc(var(--bar) + var(--sb) + 14px); }
 [data-tool="paint"] .toast.low { bottom: calc(var(--bar) + var(--tray) + var(--sb) + 14px); }
@@ -479,6 +488,18 @@ button {
   .tabs { flex: 1; }
   .close { position: static; margin-left: auto; }
   .toast.low, [data-tool="paint"] .toast.low { bottom: calc(var(--sb) + 14px); }
+  /* Below the top row, with lines long enough for every message to fit there: ⚠️ is what some are about. */
+  .note {
+    inset: calc(var(--st) + var(--btn) + 2 * var(--gap)) calc(var(--sr) + var(--gap)) calc(var(--sb) + var(--gap)) calc(var(--sl) + var(--gap));
+    width: auto;
+    max-width: 540px;
+    height: fit-content;
+    max-height: 100%;
+    margin: auto;
+    padding: 16px 20px;
+    overflow-y: auto;
+    transform: none;
+  }
   .ask { grid-template-columns: 180px minmax(0, 1fr); max-width: 600px; }
   .ask .plan { grid-row: 1 / span 5; align-self: start; width: 180px; }
   .start { right: calc(var(--bar) + var(--sr) + 14px); bottom: calc(var(--sb) + 14px); border-radius: 20px 4px 20px 20px; }

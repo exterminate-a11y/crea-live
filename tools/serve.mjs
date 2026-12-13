@@ -1,6 +1,6 @@
 // Local static server for trying the app. Loopback only unless --lan is given.
-// sw.js is only served with --offline: the offline copy shows changes one opening late, which is confusing
-// while working on the app. That has its own port, because the browser keeps a copy per address.
+// The real sw.js is only served with --offline: the offline copy shows changes one opening late, which is
+// confusing while working on the app. That has its own port, because the browser keeps a copy per address.
 import http from 'node:http';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -14,7 +14,12 @@ const TYPES = {
   '.webmanifest': 'application/manifest+json',
 };
 
-/** Where to listen and whether to serve sw.js, from what is typed after the command. */
+// In place of sw.js: keeps nothing, and takes away a copy from before. Without it the browser reports an error.
+const NO_COPY = `self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', () => self.registration.unregister());
+`;
+
+/** Where to listen and whether to serve the real sw.js, from what is typed after the command. */
 export function settings(args, env) {
   const offline = args.includes('--offline');
   return { offline, port: Number(env.PORT ?? (offline ? 8081 : 8080)), host: args.includes('--lan') ? '0.0.0.0' : '127.0.0.1' };
@@ -25,12 +30,15 @@ export const answerFrom = (root, offline) => async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     const rel = path.normalize(decodeURIComponent(url.pathname)).replace(/^\/+/, '') || 'index.html';
-    if (![...PUBLIC, ...(offline ? ['sw.js'] : [])].includes(rel.split(path.sep)[0])) throw new Error('not public');
+    const send = (type, body) => {
+      res.writeHead(200, { 'content-type': type ?? 'application/octet-stream', 'cache-control': 'no-store' });
+      res.end(body);
+    };
+    if (rel === 'sw.js' && !offline) return send(TYPES['.js'], NO_COPY);
+    if (rel !== 'sw.js' && !PUBLIC.includes(rel.split(path.sep)[0])) throw new Error('not public');
     const file = await realpath(path.join(root, rel));
     if (!file.startsWith(root + path.sep) || !(await stat(file)).isFile()) throw new Error('not a file');
-    const body = await readFile(file);
-    res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
-    res.end(body);
+    send(TYPES[path.extname(file)], await readFile(file));
   } catch {
     res.writeHead(404, { 'content-type': 'text/plain' });
     res.end('Not found');

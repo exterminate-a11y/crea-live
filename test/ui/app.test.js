@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolveObjectURL } from 'node:buffer';
 import { createHouseScene } from '../../src/view/scene.js';
+import { labelsFor } from '../../src/ui/names.js';
 import { WORDS } from '../../src/ui/words.js';
 import { createStore } from '../../src/model/store.js';
 import { GROUPS, ITEMS, PAINTS, PATTERNS } from '../../src/model/catalog.js';
@@ -996,13 +997,54 @@ test('a house that cannot be read is not offered for a copy, and one that is too
   const rows = copies();
   const readable = houses.list().houses.filter(({ house }) => house);
   assert.equal(readable.length, houses.list().houses.length - 2);
-  assert.deepEqual(rows.map((n) => n.attrs['aria-label']), readable.map(({ name }) => WORDS.saveCopy(name)));
+  const label = labelsFor({ houses: houses.list().houses, removed: houses.removed() });
+  assert.deepEqual(rows.map((n) => n.attrs['aria-label']), readable.map(({ id }) => WORDS.saveCopy(label(id))));
   clicked.length = 0;
   press(rows.find((n) => n.attrs['aria-label'] === WORDS.saveCopy('Giant')));
   assert.deepEqual(clicked, []);
   assert.equal(classed('note-text').textContent, WORDS.tooBigToCopy);
   dismiss();
   for (const id of ['x', 'y', 'z']) store.delete(`crea-live.house.${id}`);
+  click('Go back');
+  click('Go back');
+});
+
+test('houses with the same name are told apart on every page and in file names, and keep their own name', async () => {
+  const twin = toJSON(addRoom(createHouse({ name: 'Twin' }), 'bedroom').house);
+  for (let n = 0; n < 3; n++) {
+    copies();
+    pick(new File([twin], 'x.json'));
+    await settled();
+  }
+  const twins = () => houses.list().houses.filter(({ name }) => name === 'Twin');
+  assert.equal(twins().length, 3, 'the houses have the same name');
+  const cards = () => nodes().filter((n) => n.className.startsWith('house') && n.className.split(' ')[0] === 'house');
+  const shown = () => cards().map((n) => textsIn(n).find((text) => text.startsWith('Twin'))).filter(Boolean);
+  const cardOf = (words) => cards().find((n) => textsIn(n).includes(words));
+  const inCard = (words, label) => [...cardOf(words).all()].find((n) => n.attrs['aria-label'] === label);
+
+  const rows = copies();
+  clicked.length = 0;
+  clock += 1000;
+  fire(rows.find((n) => n.attrs['aria-label'] === WORDS.saveCopy('Twin 2')), 'click');
+  assert.equal(clicked[0].attrs.download, 'Crea-live Twin 2.json');
+  assert.equal(JSON.parse(await resolveObjectURL(clicked[0].attrs.href).text()).name, 'Twin');
+  click('Go back');
+  assert.deepEqual(shown(), ['Twin', 'Twin 2', 'Twin 3']);
+
+  press(inCard('Twin', WORDS.remove));
+  assert.equal(classed('ask').children.find((n) => n.className === 'house-name').textContent, 'Twin');
+  click(WORDS.remove);
+  assert.deepEqual(shown(), ['Twin 2', 'Twin 3'], 'the others keep their numbers');
+  assert.ok(textsIn(screen()).includes(`${WORDS.bringBack} Twin`));
+  press(inCard('Twin 3', WORDS.remove));
+  assert.ok(textsIn(screen()).includes(WORDS.lastChance('Twin')));
+  click(WORDS.keepIt);
+  press(classed('bring-back'));
+  assert.deepEqual(shown(), ['Twin', 'Twin 2', 'Twin 3']);
+
+  press(inCard('Twin 2', 'Change the name'));
+  assert.equal(classed('name-input').value, 'Twin', 'the name it has');
   click('Go back');
   click('Go back');
 });

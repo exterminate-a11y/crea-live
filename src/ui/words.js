@@ -16,6 +16,7 @@ export const WORDS = {
   // My houses
   houseName: (n) => `House ${n}`,
   noNameHouse: 'A house',
+  numbered: (name, n) => `${name} ${n}`,
   houses: 'My houses',
   newHouse: 'New house',
   openNow: 'You are here',

@@ -13,12 +13,12 @@ function fileName(name) {
   return `${WORDS.copyName(Array.from(plain).slice(0, MAX_NAME).join('').trim())}.json`;
 }
 
-/** Hands the browser a file with the house. False when it would be too big to open again. */
-export function saveCopy(house) {
+/** Hands the browser a file with the house, called after `name`. False when it would be too big to open again. */
+export function saveCopy(house, name = house.name) {
   const file = new Blob([toJSON(house)], { type: 'application/json' });
   if (file.size > MAX_BYTES) return false;
   // The address stays valid until the app closes: the browser can ask first, and nothing tells when it is done.
-  el('a', '', { href: URL.createObjectURL(file), download: fileName(house.name) }).click();
+  el('a', '', { href: URL.createObjectURL(file), download: fileName(name) }).click();
   return true;
 }
 

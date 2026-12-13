@@ -4,6 +4,7 @@
 
 import { el, button } from './dom.js';
 import { readCopy, saveCopy } from './copies.js';
+import { labelsFor } from './names.js';
 import { planOf } from './plan.js';
 import { WORDS } from './words.js';
 
@@ -30,7 +31,7 @@ const untouched = ({ kept, house }) => !kept && !house?.rooms.length;
 const same = (houses, entry) => houses.find((h) => (entry.open && !untouched(entry) ? h.open : h.id === entry.id));
 
 /** All that a page shows about the houses, to see whether it has to be drawn again. */
-const traceOf = ({ houses, problem, removed, full, older }) => JSON.stringify([houses, problem, removed && [removed.id, removed.name], full, older]);
+const traceOf = ({ houses, problem, removed, full, older }) => JSON.stringify([houses, problem, removed && [removed.id, removed.name, removed.place], full, older]);
 
 /**
  * @param {object} o
@@ -90,18 +91,19 @@ export function createHousesScreen({ session, press, lock, tell }) {
   function showList() {
     const now = look();
     const { houses, problem, removed } = now;
+    const label = labelsFor(now);
     trace = traceOf(now);
     redraw = showList;
     const parts = [];
     if (removed) {
       parts.push(el('button', 'btn bring-back', { type: 'button', click: pressHere(() => { session().bringBack(removed.id); showList(); }) },
         el('span', 'icon', { text: '↩\uFE0E', 'aria-hidden': 'true' }),
-        el('span', 'words', { text: `${WORDS.bringBack} ${nameOf(removed)}` })));
+        el('span', 'words', { text: `${WORDS.bringBack} ${label(removed.id)}` })));
     }
     if (problem) parts.push(el('p', 'houses-words', { text: WORDS.list[problem] ?? WORDS.list.unavailable }));
     parts.push(el('div', 'house-cards', {},
       button('house-new', '➕', WORDS.newHouse, pressHere(() => { if (session().newHouse()) close(); }), WORDS.newHouse),
-      ...houses.map(card)));
+      ...houses.map((entry) => card(entry, label(entry.id)))));
     // Only Safari on an iPhone or iPad has this: false on a page, true in an app on the home screen.
     if (navigator.standalone === false) parts.push(el('p', 'houses-words home-first', { text: WORDS.homeFirst }));
     parts.push(button('grown-ups', '💾', WORDS.grownUps, pressHere(showCopies), WORDS.grownUps));
@@ -110,6 +112,7 @@ export function createHousesScreen({ session, press, lock, tell }) {
 
   function showCopies() {
     const now = lookAtCopies();
+    const label = labelsFor(now);
     trace = traceOf(now);
     redraw = showCopies;
     const pick = () => {
@@ -120,9 +123,10 @@ export function createHousesScreen({ session, press, lock, tell }) {
       el('p', 'houses-words', { text: WORDS.aboutCopies }),
       button('copy-open', '📂', WORDS.openCopy, pressHere(pick), WORDS.openCopy),
       ...now.houses.filter((entry) => entry.house).map((entry) => {
-        const words = WORDS.saveCopy(nameOf(entry));
+        const name = label(entry.id);
+        const words = WORDS.saveCopy(name);
         const save = () => {
-          if (saveCopy(entry.house)) lock(); // a double tap makes one file
+          if (saveCopy(entry.house, name)) lock(); // a double tap makes one file
           else tell(WORDS.tooBigToCopy);
         };
         return button('copy-save', '💾', words, pressHere(save), words);
@@ -159,11 +163,11 @@ export function createHousesScreen({ session, press, lock, tell }) {
     else if (session().openCopy(text)) close();
   });
 
-  function card(entry) {
+  function card(entry, label) {
     const { id, house, problem, open, kept } = entry;
     const main = el('button', 'btn house-main', { type: 'button', click: pressHere(() => { if (session().openHouse(id)) close(); }) },
       house ? plan(house) : el('span', 'plan', { 'aria-hidden': 'true' }, el('span', 'icon', { text: problem === 'newer-save' ? '🎁' : '🩹' })),
-      el('span', 'house-name', { text: nameOf(entry) }));
+      el('span', 'house-name', { text: label }));
     const box = el('div', 'house', {}, main);
     if (open) {
       box.className = 'house open';
@@ -188,14 +192,15 @@ export function createHousesScreen({ session, press, lock, tell }) {
       return;
     }
     const { removed, full } = now;
+    const label = labelsFor(now);
     trace = traceOf(now);
     redraw = () => showRemove(entry);
     const warnings = [];
     if (full && !entry.open) warnings.push(WORDS.forGood);
-    if (removed) warnings.push(WORDS.lastChance(nameOf(removed)));
+    if (removed) warnings.push(WORDS.lastChance(label(removed.id)));
     show(WORDS.removing, showList, el('div', 'ask', {},
       plan(entry.house),
-      el('p', 'house-name', { text: nameOf(entry) }),
+      el('p', 'house-name', { text: label(entry.id) }),
       ...warnings.map((text) => el('p', 'houses-words', { text })),
       button('keep', '👍', WORDS.keepIt, press(showList), WORDS.keepIt),
       button('really', '🗑️', WORDS.remove, pressHere(() => { session().removeHouse(entry.id); showList(); }), WORDS.remove)));
