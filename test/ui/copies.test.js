@@ -1,5 +1,6 @@
 // Copies of houses in files: what is written, what is read, and what opening one does to the houses here.
 import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { resolveObjectURL } from 'node:buffer';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -156,12 +157,14 @@ test('a browser that refuses to make or take the file is a failure and not a sur
 const sources = new URL('../../src/', import.meta.url);
 
 /**
- * Everything in a piece of code that could reach outside the app, or that makes a thing that could: whole lines with
- * a name that has to do with addresses or sending, and what is asked of the browser, whatever it is.
+ * What in a piece of code could reach outside the app, as far as its text shows: whole lines with a name that has to
+ * do with addresses or sending, what is asked of the window and the page by name, the things made with `new`, and the
+ * elements and attributes. Code that hides what it does on purpose can get past it.
  */
 function reaches(code) {
-  const text = code.replace(/\/\*[^]*?\*\/|(^|\s)\/\/.*$/gm, '$1');
-  const sending = /\b(navigator|location|fetch|XMLHttpRequest|sendBeacon|WebSocket|WebTransport|EventSource|RTCPeerConnection|postMessage|BroadcastChannel|clipboard|execCommand|eval|Function|Worker|Image|Audio|\w*Loader|innerHTML|outerHTML|insertAdjacentHTML|cookie|requestSubmit)\b|\b(import|url)\s*\(|\.submit\b|(?<![.\w])open\s*\(/;
+  // Only comments on lines of their own are left out, because a text in the code can have the signs of a comment too.
+  const text = code.replace(/^[ \t]*(\/\*[^]*?\*\/|\/\/.*$)/gm, '');
+  const sending = /\b(navigator|location|fetch|XMLHttpRequest|sendBeacon|WebSocket|WebTransport|EventSource|RTCPeerConnection|postMessage|BroadcastChannel|clipboard|execCommand|eval|Function|Worker|Image|Audio|\w*Loader|innerHTML|outerHTML|insertAdjacentHTML|cookie|requestSubmit|show\w*Picker|clipboardData|dataTransfer|setHTMLUnsafe)\b|\b(import|url)\s*\(|\.submit\b|(?<![.\w])(open|print)\s*\(/;
   const addresses = /\b(href|src|srcset|srcdoc|action|formaction|ping|poster|mailto|sms|tel|https?)\b|(?<![.\w])el\(\s*["'`](a|form)["'`]/i;
   const found = new Set();
   for (const line of text.split('\n')) {
@@ -202,7 +205,7 @@ const KNOWN = [
   "attribute 'uv'",
   'attribute k',
   "const form = el('form', 'name-form', {}, input, ok);",
-  'const workers = navigator.serviceWorker;',
+  'const workers = navigator.serviceWorker; // missing on pages without https',
   'const { storage } = navigator;',
   'createElement tag',
   'document.addEventListener',
@@ -239,10 +242,11 @@ const KNOWN = [
 ];
 
 // docs/ARCHITECTURE.md, "Copies in files": it is a download and nothing else.
-test('a copy only becomes a download: everything in the app that could reach outside it is known', () => {
-  const files = readdirSync(sources, { recursive: true }).filter((file) => file.endsWith('.js'));
+test('a copy only becomes a download: what the code of the app asks of the browser is on a list without a way to send it', () => {
+  const files = readdirSync(fileURLToPath(sources), { recursive: true, withFileTypes: true }).filter((entry) => !entry.isDirectory()).map((entry) => `${entry.parentPath}/${entry.name}`);
+  assert.deepEqual(files.filter((file) => !file.endsWith('.js')), [], 'only these are looked at');
   assert.ok(files.length > 30);
-  const found = new Set(files.flatMap((file) => [...reaches(readFileSync(new URL(file, sources), 'utf8'))]));
+  const found = new Set(files.flatMap((file) => [...reaches(readFileSync(file, 'utf8'))]));
   assert.deepEqual([...found].sort(), KNOWN, 'look whether the new thing can send a house, and what docs/ARCHITECTURE.md says about that');
   // And it would be noticed if there were more.
   for (const way of [
@@ -251,7 +255,8 @@ test('a copy only becomes a download: everything in the app that could reach out
     'window.open(to);', 'open(to);', 'const { open: show } = window; show(to);', 'globalThis.open(to);', 'globalThis?.[name](to);',
     "new Image().src = 'x.png?' + text;", 'picture.src = to;', "el('img', '', { SRC: to });", "b.style.background = `url(${to})`;", 'new Audio(to);', 'new TextureLoader().load(to);',
     "el('form', '', { action: to }).submit();", "el('iframe', '', props);", 'page.innerHTML = text;', 'import(to);', 'new Function(text)();',
-    'navigator.share({ text });', "navigator?.['share']?.({ text });", 'navigator.clipboard.writeText(text);', 'navigator.sendBeacon(to, text);', 'fetch(to);', 'new WebSocket(to);', 'new Request(to);', 'window.print();',
+    'navigator.share({ text });', "navigator?.['share']?.({ text });", 'navigator.clipboard.writeText(text);', 'navigator.sendBeacon(to, text);', 'fetch(to);', 'new WebSocket(to);', 'new Request(to);', 'window.print();', 'print();', 'showSaveFilePicker(options);', "e.clipboardData.setData('text', text);", 'e.dataTransfer.setData(type, text);',
+    "const some = '.json,image/*';\nlocation.href = to;\n/* more */", "say('a // b'); location.href = to;",
   ]) assert.ok([...reaches(way)].some((use) => !KNOWN.includes(use)), way);
 });
 

@@ -176,12 +176,24 @@ test('every text in words.js is in the list of texts that are checked', () => {
   for (const text of texts) assert.ok(typeof text === 'string' && !/undefined|NaN|\[object/.test(text), String(text));
 });
 
-test('a message about a house that is not safe says that it or what is new in it will be gone, or how to keep it', () => {
-  const { save, lost, stay, twoTabs } = WORDS;
-  for (const text of [save.damaged, save.missing, save.full, save.fullHelp, save.unavailable]) assert.match(text, /\bwhat you build now will be gone\b/i);
-  for (const text of Object.values(lost)) assert.match(text, /\b(It|this one) will be gone\b/);
-  for (const text of [stay.full, stay.unavailable]) assert.match(text, /\byour new changes will be gone\b/);
-  for (const text of [twoTabs.changed, twoTabs.removed, save.removed]) assert.match(text, / Is Crea-live open twice\? Close the other one\.$/);
+test('every message about a house that could not be opened, saved or kept says what will be gone, or what to do, or that it is safe', () => {
+  const built = /\bwhat you build now will be gone( when you close Crea-live)?\.$/i;
+  const house = /\b(It will be gone when you close Crea-live|this one will be gone)\.$/;
+  const changes = /\bIf I (leave|do), your new changes will be gone\.$/;
+  const twice = /\bIs Crea-live open twice\? Close the other one\.$/;
+  const again = /\bClose Crea-live and open it again\.$/;
+  const says = {
+    load: { damaged: /\bI keep it\b.* Tap 🏘️ to see all your houses\.$/, 'newer-save': again, missing: /\bTap 🏘️ to see all your houses\.$/, full: built, unavailable: built },
+    save: { damaged: built, 'newer-save': again, removed: twice, missing: built, full: built, fullHelp: built, unavailable: built },
+    lost: { full: house, fullHelp: house, unavailable: house },
+    stay: { full: changes, fullHelp: /\bRemove a house you don’t need\. Then try again\.$/, unavailable: changes },
+    keep: { full: changes, fullHelp: /\bRemove another one first\.$/, unavailable: changes },
+    twoTabs: { changed: twice, removed: twice, 'newer-save': again },
+  };
+  for (const [group, patterns] of Object.entries(says)) {
+    assert.deepEqual(Object.keys(WORDS[group]), Object.keys(patterns), group);
+    for (const [problem, pattern] of Object.entries(patterns)) assert.match(WORDS[group][problem], pattern, `${group}.${problem}`);
+  }
 });
 
 test('after a copy the app says where to look and what it means when there is no file, or that it failed', () => {
