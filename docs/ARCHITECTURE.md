@@ -160,7 +160,7 @@ A phone that already has the app keeps working when a listed file arrives wrong,
 
 ## Publishing
 
-`.github/workflows/publish.yml` puts `main` on GitHub Pages, which needs "GitHub Actions" as the source in the repository's Pages settings. After that `tools/check-live.mjs` compares the files of the app, `sw.js` and the address itself with the commit, as browsers ask for them, with gzip only and uncompressed. All of them have to stay right for 11 minutes, because GitHub Pages keeps answers for 10. It has sent empty files after a publish it called successful. A failed check does not repair or take back anything: publish again with "Run workflow" or "Re-run all jobs", not with "Re-run failed jobs", which only checks again. The check sees only the servers near the machine it runs on.
+`.github/workflows/publish.yml` puts `main` on GitHub Pages, which needs "GitHub Actions" as the source in the repository's Pages settings. After that `tools/check-live.mjs` compares the files of the app, `sw.js` and the address itself with the commit (not the readme, the docs, the tests and the tools, which are published too), as browsers ask for them, with gzip only and uncompressed. All of them have to stay right for 11 minutes, because GitHub Pages keeps answers for 10. It has sent empty files after a publish it called successful. A failed check does not repair or take back anything: publish again with "Run workflow" or "Re-run all jobs", not with "Re-run failed jobs", which only checks again. The check sees only the servers near the machine it runs on.
 
 ## Storage on an iPhone
 

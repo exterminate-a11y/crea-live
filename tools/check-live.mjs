@@ -21,8 +21,12 @@ export function appFiles(root) {
   return [['', read('index.html')], ...['sw.js', ...listFiles(root)].map((file) => [file, read(file)])];
 }
 
-/** What is wrong with the files at `address`, one line for each wrong answer. */
-export async function wrongAnswers(address, files, get = fetch) {
+/**
+ * Asks `address` once for every file in every encoding: how many answers were `right`, and a line for each that was
+ * `wrong`. Only an answer that was compared and is the same counts as right; whatever else happens is wrong.
+ */
+export async function look(address, files, get = fetch) {
+  let right = 0;
   const wrong = [];
   for (const encoding of ENCODINGS) {
     await Promise.all(files.map(async ([file, content]) => {
@@ -32,25 +36,29 @@ export async function wrongAnswers(address, files, get = fetch) {
           headers: { 'accept-encoding': encoding }, cache: 'no-store', signal: AbortSignal.timeout(ANSWER_MS),
         });
         const body = Buffer.from(await reply.arrayBuffer());
-        if (!reply.ok) problem = `status ${reply.status}`;
-        else if (!body.equals(content)) problem = `${body.length} bytes that are not the ${content.length} expected`;
+        if (reply.ok && body.equals(content)) {
+          right++;
+          return;
+        }
+        problem = reply.ok ? `${body.length} bytes that are not the ${content.length} expected` : `status ${reply.status}`;
       } catch (e) {
-        problem = e.cause?.message ?? e.message;
+        // The cause says more, but has no text when a server with several addresses cannot be reached.
+        problem = e?.cause?.message || e?.cause?.code || e?.message || 'no answer';
       }
-      if (problem) wrong.push(`${file || 'the address itself'} (${encoding}): ${problem}`);
+      wrong.push(`${file || 'the address itself'} (${encoding}): ${problem}`);
     }));
   }
-  return wrong;
+  return { right, wrong };
 }
 
-/** Looks until all has been right for `STAY_MS`: true, or false when that takes longer than `limit` ms. */
-export async function settles(look, { limit, log, now, wait }) {
+/** Looks until all `total` answers have been right for `STAY_MS`: true, or false when that takes longer than `limit` ms. */
+async function settles(lookOnce, total, { limit, log, now, wait }) {
   const end = now() + limit;
   for (let since = null; ;) {
     const started = now();
-    const wrong = await look();
-    since = wrong.length ? null : since ?? started;
-    log(wrong.length ? `${wrong.length} wrong:\n  ${wrong.join('\n  ')}` : `All right for ${Math.floor((started - since) / MINUTE)} minutes`);
+    const { right, wrong } = await lookOnce();
+    since = right === total ? since ?? started : null;
+    log([`${right} of ${total} answers right${since === null ? '' : `, for ${Math.floor((started - since) / MINUTE)} minutes`}`, ...wrong].join('\n  '));
     if (since !== null && started - since >= STAY_MS) return true;
     if (now() + PAUSE_MS > end) return false;
     await wait(PAUSE_MS);
@@ -64,7 +72,12 @@ export async function run(args, files, { get = fetch, log = console.log, now = D
     log('Usage: node tools/check-live.mjs <address that ends in /> [limit in minutes]');
     return 2;
   }
-  if (await settles(() => wrongAnswers(address, files, get), { limit: minutes * MINUTE, log, now, wait })) return 0;
+  if (!files.length) {
+    log('There are no files to check');
+    return 2;
+  }
+  log(`${files.length} files in ${ENCODINGS.length} encodings`);
+  if (await settles(() => look(address, files, get), files.length * ENCODINGS.length, { limit: minutes * MINUTE, log, now, wait })) return 0;
   log('The website does not keep sending the app as it is here. Publish it again.');
   return 1;
 }

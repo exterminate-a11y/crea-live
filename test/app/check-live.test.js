@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { appFiles, run, wrongAnswers } from '../../tools/check-live.mjs';
+import { appFiles, look, run } from '../../tools/check-live.mjs';
 import { listFiles } from '../../tools/make-sw.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -16,6 +16,13 @@ const site = (odd = () => null) => async (url, { headers }) => {
   return odd(file, headers['accept-encoding']) ?? new Response(FILES.find(([name]) => name === file)[1]);
 };
 
+/** The wrong answers of one look; every answer has to be counted as either right or wrong. */
+async function wrongIn(address, files, get) {
+  const { right, wrong } = await look(address, files, get);
+  assert.equal(right + wrong.length, files.length * 3);
+  return wrong;
+}
+
 test('every file of the app is checked, and so are sw.js and the address itself', () => {
   const files = appFiles(ROOT);
   assert.deepEqual(files.map(([file]) => file), ['', 'sw.js', ...listFiles(ROOT)]);
@@ -24,13 +31,13 @@ test('every file of the app is checked, and so are sw.js and the address itself'
 });
 
 test('a website that sends everything right has no wrong answers', async () => {
-  assert.deepEqual(await wrongAnswers(SITE, FILES, site()), []);
+  assert.deepEqual(await wrongIn(SITE, FILES, site()), []);
 });
 
 test('an empty file is noticed in whichever encoding it comes', async () => {
   for (const encoding of ['gzip, deflate, br, zstd', 'gzip', 'identity']) {
     for (const [file] of FILES) {
-      const wrong = await wrongAnswers(SITE, FILES, site((f, e) => (f === file && e === encoding ? new Response('') : null)));
+      const wrong = await wrongIn(SITE, FILES, site((f, e) => (f === file && e === encoding ? new Response('') : null)));
       assert.equal(wrong.length, 1);
       assert.ok(wrong[0].startsWith(`${file || 'the address itself'} (${encoding}): 0 bytes`), wrong[0]);
     }
@@ -42,8 +49,13 @@ test('other content of the same length, an error page and a lost connection are 
     [() => new Response('two'), '3 bytes'],
     [() => new Response('one', { status: 404 }), 'status 404'],
     [() => { throw new TypeError('fetch failed', { cause: new Error('no route') }); }, 'no route'],
+    // What fetch throws when a server with several addresses cannot be reached: the cause has no text of its own.
+    [() => { throw new TypeError('fetch failed', { cause: new AggregateError([new Error('no route')]) }); }, 'fetch failed'],
+    [() => { throw new TypeError('fetch failed', { cause: Object.assign(new AggregateError([]), { code: 'ECONNREFUSED' }) }); }, 'ECONNREFUSED'],
+    [() => { throw new Error(''); }, 'no answer'],
+    [() => { throw undefined; }, 'no answer'],
   ]) {
-    const wrong = await wrongAnswers(SITE, FILES, site((file) => (file ? answer() : null)));
+    const wrong = await wrongIn(SITE, FILES, site((file) => (file ? answer() : null)));
     assert.equal(wrong.length, 3);
     for (const line of wrong) assert.ok(line.startsWith('src/a.js (') && line.includes(words), line);
   }
@@ -55,7 +67,7 @@ test('a file that does not arrive within 30 seconds is wrong', async (t) => {
     limits.add(ms);
     return AbortSignal.abort(new Error('too slow'));
   });
-  const wrong = await wrongAnswers(SITE, FILES, async (url, { signal }) => { throw signal.reason; });
+  const wrong = await wrongIn(SITE, FILES, async (url, { signal }) => { throw signal.reason; });
   assert.deepEqual([...limits], [30_000]);
   assert.equal(wrong.length, 6);
   for (const line of wrong) assert.ok(line.endsWith(': too slow'), line);
@@ -85,6 +97,21 @@ test('a website that stays wrong, keeps changing or is right too late fails at t
   assert.deepEqual(await outcome((minute) => minute >= 20), [1, 30]);
   assert.deepEqual(await outcome(() => true, '10'), [1, 10]);
   assert.deepEqual(await outcome(() => true, '11'), [0, 11]);
+});
+
+test('a website that cannot be reached never passes, whatever the error says', async () => {
+  for (const error of [new TypeError('fetch failed', { cause: new AggregateError([new Error('no route')]) }), new Error(''), undefined]) {
+    let time = 0;
+    const lines = [];
+    const code = await run([SITE], FILES, { get: async () => { throw error; }, log: (line) => lines.push(line), now: () => time, wait: async (ms) => { time += ms; } });
+    assert.equal(code, 1);
+    assert.equal(lines[0], '2 files in 3 encodings');
+    assert.equal(lines.filter((line) => line.startsWith('0 of 6 answers right\n')).length, 31);
+  }
+});
+
+test('without files there is nothing to pass', async () => {
+  assert.equal(await run([SITE], [], { get: () => assert.fail('asked the website'), log: () => {} }), 2);
 });
 
 test('the command refuses an address or a limit it cannot use, with an exit code that stops the workflow', async () => {
