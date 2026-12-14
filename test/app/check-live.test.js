@@ -30,13 +30,13 @@ test('every file of the app is checked, and so are sw.js and the address itself'
   for (const [file, content] of files) assert.ok(content.length > 0, file);
 });
 
-test('every request goes past a cache on the machine that checks', async () => {
+test('every request goes past a cache on the machine that checks, and takes no redirect', async () => {
   const asked = [];
   await wrongIn(SITE, FILES, async (url, options) => {
-    asked.push(options.cache);
+    asked.push(`${options.cache} ${options.redirect}`);
     return site()(url, options);
   });
-  assert.deepEqual(asked, Array(6).fill('no-store'));
+  assert.deepEqual(asked, Array(6).fill('no-store error'));
 });
 
 test('a website that sends everything right has no wrong answers', async () => {
@@ -120,6 +120,14 @@ test('a website that cannot be reached never passes, whatever the error says', a
     assert.equal(lines[0], '2 files in 3 encodings');
     assert.equal(lines.filter((line) => line.startsWith('0 of 6 answers right\n')).length, 31);
   }
+});
+
+test('a change of the clock of the machine does not shorten the 11 minutes', async (t) => {
+  let minute = 0;
+  t.mock.method(performance, 'now', () => minute * 60_000);
+  t.mock.method(Date, 'now', () => minute * 60_000 * 100);
+  assert.equal(await run([SITE], FILES, { get: site(), log: () => {}, wait: async (ms) => { minute += ms / 60_000; } }), 0);
+  assert.equal(minute, 11);
 });
 
 test('without files there is nothing to pass', async () => {

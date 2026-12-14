@@ -23,7 +23,7 @@ export function appFiles(root) {
 
 /**
  * Asks `address` once for every file in every encoding: how many answers were `right`, and a line for each that was
- * `wrong`. Only an answer that was compared and is the same counts as right; whatever else happens is wrong.
+ * `wrong`. A redirect is wrong, because browsers take no service worker from one. Only an answer that was compared and is the same counts as right; whatever else happens is wrong.
  */
 export async function look(address, files, get = fetch) {
   let right = 0;
@@ -33,7 +33,7 @@ export async function look(address, files, get = fetch) {
       let problem;
       try {
         const reply = await get(new URL(file, address).href, {
-          headers: { 'accept-encoding': encoding }, cache: 'no-store', signal: AbortSignal.timeout(ANSWER_MS),
+          headers: { 'accept-encoding': encoding }, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(ANSWER_MS),
         });
         const body = Buffer.from(await reply.arrayBuffer());
         if (reply.ok && body.equals(content)) {
@@ -66,7 +66,7 @@ async function settles(lookOnce, total, { limit, log, now, wait }) {
 }
 
 /** What the command does with `args`; gives its exit code. */
-export async function run(args, files, { get = fetch, log = console.log, now = Date.now, wait = (ms) => new Promise((done) => setTimeout(done, ms)) } = {}) {
+export async function run(args, files, { get = fetch, log = console.log, now = () => performance.now(), wait = (ms) => new Promise((done) => setTimeout(done, ms)) } = {}) {
   const [address, minutes = LIMIT] = args;
   if (!/^https?:\/\/.*\/$/.test(address ?? '') || !(Number(minutes) > 0)) {
     log('Usage: node tools/check-live.mjs <address that ends in /> [limit in minutes]');
