@@ -1,6 +1,7 @@
 # Puts main on GitHub Pages and then checks what the website really sends.
 # A publish can be reported as successful while some files arrive empty, and then the app does not start.
-# When the check fails, run this workflow again.
+# When the check fails, publish again: "Run workflow" on the page of this workflow, or "Re-run all jobs" in the run.
+# "Re-run failed jobs" would only check again.
 # In the repository's settings, Pages must have "GitHub Actions" as its source.
 name: Publish
 on:
@@ -10,16 +11,35 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: publish
-
 jobs:
-  publish:
+  # A job of its own: an artifact is not always found by the job that has just uploaded it.
+  upload:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      artifact: ${{ steps.name.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Another name for each attempt, because two artifacts with one name in a run cannot be published.
+      - id: name
+        run: echo "artifact=github-pages-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          name: ${{ steps.name.outputs.artifact }}
+          path: .
+
+  publish:
+    needs: upload
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: publish
+    permissions:
       pages: write
       id-token: write
     environment:
@@ -28,19 +48,19 @@ jobs:
     outputs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        with:
-          path: .
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: ${{ needs.upload.outputs.artifact }}
 
   check:
     needs: publish
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
+    # The check of a newer publish takes the place of this one, which would no longer find its own files.
+    concurrency:
+      group: check
+      cancel-in-progress: true
     permissions:
       contents: read
     steps:

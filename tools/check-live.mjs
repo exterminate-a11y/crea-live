@@ -1,17 +1,19 @@
 // Checks that a website sends every file of the app exactly as it is in this folder:
 // node tools/check-live.mjs <address> [limit in minutes]
 // GitHub Pages has sent empty files as if all was well, for some only compressed or only uncompressed, and
-// different ones from one minute to the next. So every form is asked for, and all has to be right several times in a row.
+// different ones from one minute to the next. So every form is asked for, and all has to stay right for longer than the
+// website's own cache keeps an answer: looks within that time mostly get the same copy again.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listFiles } from './make-sw.mjs';
 
-const ENCODINGS = ['gzip, deflate, br', 'gzip', 'identity'];
-const IN_A_ROW = 3;
-const PAUSE_MS = 30_000;
+const ENCODINGS = ['gzip, deflate, br, zstd', 'gzip', 'identity']; // the first is what browsers ask for
+const MINUTE = 60_000;
+const STAY_MS = 11 * MINUTE; // GitHub Pages keeps answers for 10 minutes
+const PAUSE_MS = MINUTE;
 const ANSWER_MS = 30_000; // for one file
-const MINUTES = 20; // the website may send the version before this one for 10 minutes
+const LIMIT = 30; // minutes; at first the website may still send the version before this one
 
 /** The files of the app in `root`, as `[path, content]`; the address itself is the path ''. */
 export function appFiles(root) {
@@ -41,25 +43,32 @@ export async function wrongAnswers(address, files, get = fetch) {
   return wrong;
 }
 
-/** Looks until all was right `IN_A_ROW` times in a row: true, or false when that takes longer than `limit` ms. */
-export async function settles(look, { limit, log = console.log, now = Date.now, wait = (ms) => new Promise((done) => setTimeout(done, ms)) }) {
+/** Looks until all has been right for `STAY_MS`: true, or false when that takes longer than `limit` ms. */
+export async function settles(look, { limit, log, now, wait }) {
   const end = now() + limit;
-  for (let right = 0; ;) {
+  for (let since = null; ;) {
+    const started = now();
     const wrong = await look();
-    right = wrong.length ? 0 : right + 1;
-    log(wrong.length ? `${wrong.length} wrong:\n  ${wrong.join('\n  ')}` : `All right, ${right} of ${IN_A_ROW}`);
-    if (right === IN_A_ROW) return true;
+    since = wrong.length ? null : since ?? started;
+    log(wrong.length ? `${wrong.length} wrong:\n  ${wrong.join('\n  ')}` : `All right for ${Math.floor((started - since) / MINUTE)} minutes`);
+    if (since !== null && started - since >= STAY_MS) return true;
     if (now() + PAUSE_MS > end) return false;
     await wait(PAUSE_MS);
   }
 }
 
-if (import.meta.main) {
-  const [address, minutes = MINUTES] = process.argv.slice(2);
-  if (!/^https?:\/\/.*\/$/.test(address ?? '') || !(Number(minutes) > 0)) throw new Error('Usage: node tools/check-live.mjs <address that ends in /> [limit in minutes]');
-  const files = appFiles(fileURLToPath(new URL('..', import.meta.url)));
-  if (!await settles(() => wrongAnswers(address, files), { limit: minutes * 60_000 })) {
-    console.error('The website does not send the app as it is here. Publish it again.');
-    process.exitCode = 1;
+/** What the command does with `args`; gives its exit code. */
+export async function run(args, files, { get = fetch, log = console.log, now = Date.now, wait = (ms) => new Promise((done) => setTimeout(done, ms)) } = {}) {
+  const [address, minutes = LIMIT] = args;
+  if (!/^https?:\/\/.*\/$/.test(address ?? '') || !(Number(minutes) > 0)) {
+    log('Usage: node tools/check-live.mjs <address that ends in /> [limit in minutes]');
+    return 2;
   }
+  if (await settles(() => wrongAnswers(address, files, get), { limit: minutes * MINUTE, log, now, wait })) return 0;
+  log('The website does not keep sending the app as it is here. Publish it again.');
+  return 1;
+}
+
+if (import.meta.main) {
+  process.exitCode = await run(process.argv.slice(2), appFiles(fileURLToPath(new URL('..', import.meta.url))));
 }
