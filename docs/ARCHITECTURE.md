@@ -156,4 +156,12 @@ Yaw 0 faces -z; positive yaw turns left. Frames are drawn only when something ch
 
 `sw.js` keeps a complete copy of one version of the app on the phone, so it opens without a network. `src/offline.js` registers it and asks the browser to keep saved data. Files are checked against their hashes, so versions never mix. A new version is fetched in the background and used once every page of the old one is closed; a reload is not enough. The list of files in `sw.js` is written by `node tools/make-sw.mjs`, which has to run after the last change, with the result in the same commit; a test fails when it is out of date.
 
+A phone that already has the app keeps working when a listed file arrives wrong, because the new copy is then refused. Nothing guards `sw.js` itself or a first visit, so the website has to send every file right.
+
+## Publishing
+
+`.github/workflows/publish.yml` puts `main` on GitHub Pages, which needs "GitHub Actions" as the source in the repository's Pages settings. After that `tools/check-live.mjs` compares every file the website sends with the commit, in each encoding, until all are right three times in a row. GitHub Pages has sent empty files after a publish it called successful. A failed check does not repair or take back anything: run the workflow again. It sees only the servers near the machine it runs on.
+
+## Storage on an iPhone
+
 An iPhone home-screen app has its own storage, apart from Safari's. A house is moved between them as a file, saved and opened on the phone.

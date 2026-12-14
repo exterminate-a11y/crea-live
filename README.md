@@ -60,6 +60,7 @@ npm run serve -- --offline     # the same on port 8081, with the offline copy
 npm test                       # run the tests
 node tools/make-sw.mjs         # after every change to the app: update the file list in sw.js
 node tools/make-icons.mjs      # draw the icons again
+node tools/check-live.mjs <address>/   # does the website send the app as it is in this folder?
 ```
 
 Commit `sw.js` together with the change it was made for. How the code fits together is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
