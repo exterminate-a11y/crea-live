@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { inflateSync } from 'node:zlib';
+import { gzipSync, inflateSync } from 'node:zlib';
 import { APP, NOT_APP, listFiles, makeSw } from '../../tools/make-sw.mjs';
 
 const ROOT = new URL('../../', import.meta.url);
@@ -153,4 +153,11 @@ test('icons that a phone cuts into shape fill their square and keep the house in
       }
     }
   }
+});
+
+test('the first visit downloads about as much as README.md says', () => {
+  // Once for the page and once for the copy that works offline, as the server sends them: packed with gzip.
+  const bytes = 2 * listed.reduce((sum, path) => sum + gzipSync(readFileSync(new URL(path, ROOT))).length, 0);
+  const [, said] = /The first visit downloads about (\d+) MB/.exec(read('README.md'));
+  assert.equal(Math.round(bytes / 1e6), Number(said), `${bytes} bytes`);
 });

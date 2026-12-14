@@ -153,6 +153,7 @@ test('what is for the parent is as easy to tap as the rest, and long names stay 
   assert.equal(value('position', ['.home-first', '.houses-words'], 320, 568), undefined, 'the reminder covers nothing');
 });
 
+// docs/ARCHITECTURE.md, "When the app does not start".
 test('the words for an app that does not load wait 8 seconds and then show, also for who wants no movement', () => {
   for (const [width, height] of [[320, 568], [568, 320]]) {
     assert.equal(value('visibility', ['#not-yet'], width, height), 'hidden');
@@ -163,10 +164,22 @@ test('the words for an app that does not load wait 8 seconds and then show, also
   assert.equal(source.match(/#not-yet/g).length, 1, 'no other rule changes it');
 });
 
+/** Every text of the app; the ones that are made for a house get the longest name that can be typed. */
+const texts = Object.values(WORDS).flatMap((part) => (typeof part === 'object' ? Object.values(part) : [part]))
+  .map((text) => (typeof text === 'function' ? text('M'.repeat(24), 12) : text));
+
+test('every text of the app is in the list of texts that are checked', () => {
+  assert.ok(texts.length > 80, `${texts.length} texts`);
+  for (const text of texts) assert.ok(typeof text === 'string' && !/undefined|NaN|\[object/.test(text), String(text));
+});
+
+test('messages about two tabs and full storage say what to do and what is at stake', () => {
+  for (const text of [WORDS.twoTabs.changed, WORDS.twoTabs.removed, WORDS.save.removed]) assert.match(text, / Is Crea-live open twice\? Close the other one\.$/);
+  // A house that was never saved goes as a whole, not only what is new in it.
+  assert.match(WORDS.save.fullHelp, / or what you build now will be gone\.$/);
+});
+
 test('no message is longer than a child reads: 23 words', () => {
-  const all = Object.values(WORDS).flatMap((part) => (typeof part === 'object' ? Object.values(part) : [part]));
-  const texts = all.map((text) => (typeof text === 'function' ? text('House', 2) : text));
-  assert.ok(texts.length > 80 && texts.every((text) => typeof text === 'string'), `${texts.length} texts`);
   for (const text of texts) {
     const words = text.split(/\s+/).filter((word) => /\p{L}|\d/u.test(word)).length;
     assert.ok(words <= 23, `${words} words: ${text}`);
@@ -174,7 +187,6 @@ test('no message is longer than a child reads: 23 words', () => {
 });
 
 test('a message on a phone held sideways stays below the top row, and has lines long enough for the longest one', () => {
-  const texts = Object.values(WORDS).flatMap((part) => (typeof part === 'object' ? Object.values(part) : [part])).filter((text) => typeof text === 'string');
   for (const [width, height] of [[568, 320], [640, 360], [667, 375], [844, 390]]) {
     const top = value('inset', ['.note'], width, height);
     assert.match(top, /^calc\(var\(--st\) \+ var\(--btn\) \+ 2 \* var\(--gap\)\) /, 'the top row is a gap, a button and a gap high');

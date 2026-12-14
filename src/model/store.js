@@ -467,7 +467,7 @@ function holds(entry, content) {
   return house !== null && contentOf(house) === content;
 }
 
-// <removed> always has four digits, so that removing a house does not make its text longer.
+// <removed> has at least four digits, so that the first 9,999 removals do not make a text longer.
 const wrap = ({ made, removed, save }) => `${made} ${String(removed).padStart(4, '0')} ${save}`;
 
 /** Text without the two numbers in front is taken as a save, so that it is still found. */

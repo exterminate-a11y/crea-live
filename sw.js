@@ -3,7 +3,7 @@
 // old version is open any more; skipWaiting would break that.
 
 // --- written by tools/make-sw.mjs ---
-const VERSION = '5bfc41782738aa3a';
+const VERSION = 'ab1052f972d6a5d9';
 const FILES = {
   'css/app.css': 'c5a51327a8dd7ff277bc2705832cb0cbe49d6681c3c29d4b28979aac0d72bb20',
   'icons/icon-180.png': '8b50e2d0414f6d4122adf4629b988fa449896f9648a765abcf57dc401cbdb00e',
@@ -21,7 +21,7 @@ const FILES = {
   'src/model/layout.js': '190a53f12352fc200003108432d8fc9a55243a7c611e2fd66fed15cc3aac9fdf',
   'src/model/pets.js': 'd90b38332a03e0d4a1876451d59cf8ff4d57d470dcab9f6efcc6cae0ba8689db',
   'src/model/save.js': '8acbf5656a153b195216d6ba957a072d024e8b8155044593dd6d9809ae3eb4fd',
-  'src/model/store.js': 'e3e6691d8b193a14e49bb6701da18a8545b5b1546fbf545f4896954c993427db',
+  'src/model/store.js': 'c6e426459daabf79c60c0955f24cd2cf085583efdd8a81aeee8a8111b4907dcb',
   'src/model/walk.js': '43cb63cc982abd0f8564809b957fc0057dd7bea403d6195c4bef6b9d1fc8260d',
   'src/offline.js': '399695e463df076245c39e4224b4b68f7f0df81d9bf4cc79549312df37f8c1ec',
   'src/ui/app.js': 'dbbc7e8b1b3edc8596194f0eb15b71c0cea9466f4ec9d28bde812aefc67490fc',

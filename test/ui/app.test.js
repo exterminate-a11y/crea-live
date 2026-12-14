@@ -112,6 +112,7 @@ const press = (node) => { clock += 1000; fire(node, 'click'); clock += 1000; run
 const dismiss = () => { for (let i = 0; i < 9 && !classed('note').hidden; i++) press(classed('note-ok')); };
 const finger = (type, id, x, y, target = ids.view) => fire(target, type, { pointerId: id, clientX: x, clientY: y, pointerType: 'touch', button: 0 });
 
+// docs/ARCHITECTURE.md, "When the app does not start".
 test('the words for an app that does not load are in the page itself, and go away once the app is there', () => {
   const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
   assert.match(html, /<p id="not-yet">Crea-live is still loading\. [^<]*close Crea-live and open it again later\.<\/p>/);
@@ -119,6 +120,7 @@ test('the words for an app that does not load are in the page itself, and go awa
   assert.equal(afterStart, 1);
 });
 
+// docs/ARCHITECTURE.md, "When the app does not start".
 test('when the start breaks off, the words about an app that does not load stay', (t) => {
   const { gone } = notYet;
   // This start leaves nothing behind for the one the other tests use.
@@ -884,6 +886,7 @@ const pick = (file) => {
   fire(picker(), 'change');
 };
 
+// docs/ARCHITECTURE.md, "Copies in files", and README.md, "Save a copy of a house".
 test('the page for the parent opens when its button is held for 2 seconds, and not by a tap or a shorter hold', () => {
   const page = () => classed('houses-title').textContent;
   const send = (type) => fire(classed('grown-ups'), type);
@@ -932,6 +935,9 @@ test('the page for the parent opens when its button is held for 2 seconds, and n
   assert.equal(page(), WORDS.houses);
   assert.equal(classed('note-text').textContent, WORDS.holdIt);
   assert.match(WORDS.holdIt, /hold it for 2 seconds/);
+  const said = (path, pattern) => [...readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8').matchAll(pattern)].map((m) => m[1]);
+  assert.deepEqual(said('README.md', /hold[^.]* for (\d+) seconds/g), ['2', '2']);
+  assert.deepEqual(said('docs/ARCHITECTURE.md', /is held for (\d+) seconds/g), ['2']);
   // Doing what it says takes it away, and only it.
   holdForParents();
   assert.deepEqual([page(), classed('note').hidden], [WORDS.grownUps, true]);
@@ -939,6 +945,34 @@ test('the page for the parent opens when its button is held for 2 seconds, and n
   click('Go back');
 });
 
+test('the message that says to hold the button goes when that is done, and the ones that wait with it stay', () => {
+  const { setItem } = win.localStorage;
+  click('Rooms');
+  click('Add a room');
+  win.localStorage.setItem = () => { throw Object.assign(new Error('full'), { name: 'QuotaExceededError' }); };
+  click('Bathroom');
+  click('My houses');
+  const shown = () => (classed('note').hidden ? null : classed('note-text').textContent);
+  const first = shown();
+  assert.equal(first, WORDS.save.fullHelp);
+  holdForParents();
+  assert.deepEqual([classed('houses-title').textContent, shown()], [WORDS.grownUps, first], 'nothing to take back');
+  click('Go back');
+  press(classed('grown-ups'));
+  holdForParents();
+  assert.deepEqual([classed('houses-title').textContent, shown()], [WORDS.grownUps, first]);
+  dismiss();
+  assert.equal(shown(), null, 'and it does not come after it');
+  win.localStorage.setItem = setItem;
+  click('Go back');
+  click('Go back');
+  click('Not saved. Tap to try again.');
+  click('Undo');
+  fire(win, 'pagehide');
+  fire(win, 'pageshow');
+});
+
+// docs/ARCHITECTURE.md, "Copies in files": what is under the finger gets no click.
 test('the finger that held the button for the parent does nothing on the page that came', () => {
   for (const where of ['button', 'window']) for (const end of ['pointerup', 'pointercancel', 'nothing']) {
     click('My houses');
@@ -964,6 +998,7 @@ test('the finger that held the button for the parent does nothing on the page th
   }
 });
 
+// docs/ARCHITECTURE.md, "Copies in files": a message after every copy asks to look for it.
 test('a parent saves a copy of a house from below the list and opens it again, with nothing but files', async () => {
   const real = globalThis.fetch;
   globalThis.fetch = () => assert.fail('no network');
@@ -1109,6 +1144,7 @@ test('a copy that the browser refuses is told, and the next try works', (t) => {
   click('Go back');
 });
 
+// docs/ARCHITECTURE.md, "When the app does not start", and README.md, "Updates".
 test('the page for the parent ends with the version, which is the one in package.json', () => {
   copies();
   assert.deepEqual([classed('copies').children.at(-1).textContent, classed('copies').children.at(-1).className], [WORDS.version, 'version']);

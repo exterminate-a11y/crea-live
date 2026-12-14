@@ -65,17 +65,26 @@ test('a house that is saved as a file and opened again is the same house, whatev
     let turned = house;
     for (let i = 0; i < 4 && item; i++) houses.push((turned = rotateItem(turned, item)));
   }
+  // Every size, and all paint and patterns on walls and floors.
+  for (let w = 3; w <= 12; w++) for (let d = 3; d <= 12; d++) {
+    const base = plan([[0, 0, w, d]]);
+    const [wall, floor] = [PAINTS[w % PAINTS.length].id, PAINTS[d % PAINTS.length].id];
+    const [wallPattern, floorPattern] = [PATTERNS[w % PATTERNS.length].id, PATTERNS[d % PATTERNS.length].id];
+    houses.push({ ...base, rooms: [{ ...base.rooms[0], wall, floor, wallPattern, floorPattern }] });
+  }
   for (const house of houses) {
     const { text, problem } = await readCopy(await download(house));
     assert.equal(problem, null);
     assert.deepEqual(fromJSON(text), fromJSON(toJSON(house)));
     assert.deepEqual({ ...fromJSON(text) }, { ...house });
-    for (const room of house.rooms) seen.add(`type ${room.type}`).add(`paint ${room.wall}`).add(`paint ${room.floor}`).add(`pattern ${room.wallPattern}`).add(`pattern ${room.floorPattern}`);
-    for (const item of house.items) seen.add(`kind ${item.kind}`).add(`rot ${item.rot}`);
+    for (const room of house.rooms) for (const key of ['type', 'wall', 'floor', 'wallPattern', 'floorPattern', 'w', 'd']) seen.add(`${key} ${room[key]}`);
+    for (const item of house.items) seen.add(`${item.kind} turned ${item.rot}`);
   }
-  for (const [what, ids] of Object.entries({
-    type: ROOM_TYPES.map(({ id }) => id), paint: PAINTS.map(({ id }) => id), pattern: PATTERNS.map(({ id }) => id), kind: ITEMS.map(({ kind }) => kind), rot: [0, 1, 2, 3],
-  })) for (const id of ids) assert.ok(seen.has(`${what} ${id}`), `${what} ${id}`);
+  const ids = (list) => list.map(({ id }) => id);
+  const sizes = Array.from({ length: 10 }, (_, n) => n + 3);
+  const forms = { type: ids(ROOM_TYPES), wall: ids(PAINTS), floor: ids(PAINTS), wallPattern: ids(PATTERNS), floorPattern: ids(PATTERNS), w: sizes, d: sizes };
+  for (const { kind } of ITEMS) forms[`${kind} turned`] = [0, 1, 2, 3];
+  assert.deepEqual([...seen].sort(), Object.entries(forms).flatMap(([what, all]) => all.map((one) => `${what} ${one}`)).sort());
 });
 
 test('the file has a name that can be read and that every phone takes', async () => {
@@ -130,6 +139,7 @@ test('a copy that would be too big to open is not saved, down to the byte', asyn
   assert.equal(await download(big('x'.repeat(2 + spare))), null);
 });
 
+// docs/ARCHITECTURE.md, "Copies in files": what saveCopy gives.
 test('a browser that refuses to make or take the file is a failure and not a surprise', (t) => {
   const refuse = () => { throw new Error('no'); };
   links.length = 0;
@@ -142,6 +152,7 @@ test('a browser that refuses to make or take the file is a failure and not a sur
   assert.deepEqual([links.length, saveCopy(copy), links.length], [0, null, 1]);
 });
 
+// docs/ARCHITECTURE.md, "Copies in files": it is a download and nothing else.
 test('a copy only becomes a download: the app knows no way to send anything', () => {
   const src = new URL('../../src/', import.meta.url);
   const files = readdirSync(src, { recursive: true }).filter((file) => file.endsWith('.js'));

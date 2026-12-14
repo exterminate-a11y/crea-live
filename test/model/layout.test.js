@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { doors, groups, walls, WALL_T, DOOR_W } from '../../src/model/layout.js';
+import { readFileSync } from 'node:fs';
+import { doors, groups, walls, WALL_T, WALL_H, DOOR_W, DOOR_H } from '../../src/model/layout.js';
 import { plan, random, randomHouse, hit } from './helpers.js';
+
+test('walls and doors have the sizes in docs/ARCHITECTURE.md', () => {
+  const docs = readFileSync(new URL('../../docs/ARCHITECTURE.md', import.meta.url), 'utf8');
+  assert.deepEqual([WALL_T, WALL_H, DOOR_W, DOOR_H], [0.2, 2.6, 1.4, 2.1]);
+  assert.ok(docs.includes(`\`WALL_T\` ${WALL_T}, \`WALL_H\` ${WALL_H}, \`DOOR_W\` ${DOOR_W}, \`DOOR_H\` ${DOOR_H}`));
+});
 
 test('rooms get a doorway from 2 shared cells, in the middle of the shared part', () => {
   const at = (z) => doors(plan([[0, 0, 4, 4], [4, z, 4, 4]]));

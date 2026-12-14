@@ -78,6 +78,32 @@ test('the last removed house can be put back in its place', () => {
   assert.equal(store.removed().place, 1);
 });
 
+test('a stored text is read and written with every length its two numbers can have', () => {
+  const numbers = (digits) => [10 ** (digits - 1), Math.min(10 ** digits - 1, Number.MAX_SAFE_INTEGER)];
+  const lengths = new Set();
+  for (let digits = 1; digits <= 15; digits++) for (const removals of numbers(digits).map((n) => Math.min(n, 10 ** 15 - 2))) { // the next one has 15 as well
+    const text = String(removals).padStart(4, '0');
+    lengths.add(text.length);
+    const storage = memory({ [keyOf('a')]: `7 ${text} ${toJSON(a)}`, [keyOf('b')]: `8 0000 ${toJSON(b)}`, [keyOf('c')]: `9 0000 ${toJSON(c)}` });
+    const store = createStore(storage);
+    assert.deepEqual(houses(storage), [b, c]);
+    assert.deepEqual(store.removed(), { id: 'a', name: a.name, house: a, place: 0 }, text);
+    assert.deepEqual(store.remove('b'), OK);
+    // The next one is one higher, and it is the one that can come back.
+    assert.equal(storage.data.get(keyOf('b')), `8 ${String(removals + 1).padStart(4, '0')} ${toJSON(b)}`);
+    assert.equal(storage.data.get(keyOf('a')), `7 ${text} gone`);
+    assert.equal(createStore(storage).removed().id, 'b');
+    assert.deepEqual(store.restore(), { ok: true, problem: null, id: 'b' });
+    assert.equal(storage.data.get(keyOf('b')), `8 0000 ${toJSON(b)}`);
+  }
+  assert.deepEqual([...lengths], [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+  for (let digits = 1; digits <= 16; digits++) for (const made of numbers(digits)) {
+    const storage = memory({ [keyOf('a')]: `${made} 0000 ${toJSON(a)}` });
+    assert.deepEqual(edit(createStore(storage), changed(a)), OK);
+    assert.equal(storage.data.get(keyOf('a')), `${made} 0000 ${toJSON(changed(a))}`, 'its place in the list stays');
+  }
+});
+
 test('when the open house is removed, load gives the newest one that can be read', () => {
   const storage = filled(a, b, c);
   const store = createStore(storage);
