@@ -517,3 +517,4 @@ try {
     el('div', 'broken-icon', { text: '🧊', 'aria-hidden': 'true' }), el('p', '', { text: WORDS.no3d })));
 }
 if (view) startApp(view);
+document.getElementById('not-yet')?.remove(); // still there when the app does not get this far

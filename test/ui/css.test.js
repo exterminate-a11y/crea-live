@@ -153,6 +153,24 @@ test('what is for the parent is as easy to tap as the rest, and long names stay 
   assert.equal(value('position', ['.home-first', '.houses-words'], 320, 568), undefined, 'the reminder covers nothing');
 });
 
+test('the words for an app that does not load wait 8 seconds and then show, also for who wants no movement', () => {
+  for (const [width, height] of [[320, 568], [568, 320]]) {
+    assert.equal(value('visibility', ['#not-yet'], width, height), 'hidden');
+    assert.equal(value('animation', ['#not-yet'], width, height), 'show 1ms 8s forwards');
+  }
+  assert.match(source, /@keyframes show \{ to \{ visibility: visible; \} \}/);
+  assert.equal(source.match(/#not-yet/g).length, 1, 'no other rule changes it');
+});
+
+test('no message is longer than a child reads: 23 words', () => {
+  const texts = Object.values(WORDS).flatMap((part) => (typeof part === 'object' ? Object.values(part) : [part])).filter((text) => typeof text === 'string');
+  assert.ok(texts.length > 80, `${texts.length} texts`);
+  for (const text of texts) {
+    const words = text.split(/\s+/).filter((word) => /\p{L}|\d/u.test(word)).length;
+    assert.ok(words <= 23, `${words} words: ${text}`);
+  }
+});
+
 test('a message on a phone held sideways stays below the top row, and has lines long enough for the longest one', () => {
   const texts = Object.values(WORDS).flatMap((part) => (typeof part === 'object' ? Object.values(part) : [part])).filter((text) => typeof text === 'string');
   for (const [width, height] of [[568, 320], [640, 360], [667, 375], [844, 390]]) {

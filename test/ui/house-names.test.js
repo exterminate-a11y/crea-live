@@ -9,6 +9,7 @@ import { createStore } from '../../src/model/store.js';
 import { addRoom, createHouse } from '../../src/model/house.js';
 import { toJSON } from '../../src/model/save.js';
 import { memory, random } from '../model/helpers.js';
+import { hold } from './hold.js';
 
 const links = [];
 
@@ -131,7 +132,8 @@ test('a house has the same name on its card, on every button, in every question 
       }
     });
 
-    tap(spoken(page, WORDS.grownUps));
+    const forParents = spoken(page, WORDS.grownUps);
+    hold((type) => forParents.dispatchEvent(new Event(type)));
     const rows = inside(page, 'copy-save');
     const offered = houses.filter(({ house }) => house);
     assert.equal(rows.length, offered.length);

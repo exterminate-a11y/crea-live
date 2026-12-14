@@ -1,5 +1,5 @@
 // Copies of houses in files: what is written, what is read, and what opening one does to the houses here.
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolveObjectURL } from 'node:buffer';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,9 +27,12 @@ globalThis.document = {
 /** Saves a copy and gives the file as the phone keeps it; null when there is none. */
 async function download(house) {
   links.length = 0;
-  const saved = saveCopy(house);
-  assert.equal(links.length, saved ? 1 : 0);
-  if (!saved) return null;
+  const problem = saveCopy(house);
+  assert.equal(links.length, problem ? 0 : 1);
+  if (problem) {
+    assert.equal(problem, 'too-big');
+    return null;
+  }
   const [{ tag, href, download: name }] = links;
   assert.equal(tag, 'a');
   const blob = resolveObjectURL(href);
@@ -125,6 +128,27 @@ test('a copy that would be too big to open is not saved, down to the byte', asyn
   const { text } = await readCopy(await download(most));
   assert.deepEqual({ ...fromJSON(text) }, most);
   assert.equal(await download(big('x'.repeat(2 + spare))), null);
+});
+
+test('a browser that refuses to make or take the file is a failure and not a surprise', (t) => {
+  const refuse = () => { throw new Error('no'); };
+  links.length = 0;
+  t.mock.method(URL, 'createObjectURL', refuse);
+  assert.equal(saveCopy(copy), 'failed');
+  t.mock.restoreAll();
+  t.mock.method(document, 'createElement', () => ({ setAttribute() {}, append() {}, click: refuse }));
+  assert.equal(saveCopy(copy), 'failed');
+  t.mock.restoreAll();
+  assert.deepEqual([links.length, saveCopy(copy), links.length], [0, null, 1]);
+});
+
+test('a copy only becomes a download: the app knows no way to send anything', () => {
+  const src = new URL('../../src/', import.meta.url);
+  const files = readdirSync(src, { recursive: true }).filter((file) => file.endsWith('.js'));
+  assert.ok(files.length > 30);
+  for (const file of files) {
+    assert.doesNotMatch(readFileSync(new URL(file, src), 'utf8'), /\b(canShare|share\s*\(|fetch\s*\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|RTCPeerConnection)/, file);
+  }
 });
 
 // --- opening ---
@@ -419,4 +443,5 @@ test('there are words for every way in which opening a copy can fail', () => {
   const problems = ['too-big', 'unreadable', 'damaged', 'newer-save', 'full', 'fullHelp', 'unavailable'];
   assert.deepEqual(Object.keys(WORDS.copy), problems);
   assert.equal(new Set(Object.values(WORDS.copy)).size, problems.length);
+  assert.deepEqual(Object.keys(WORDS.noCopy), ['too-big', 'failed'], 'and in which saving one can');
 });
