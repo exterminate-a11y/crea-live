@@ -73,10 +73,13 @@ test('a file that does not arrive within 30 seconds is wrong', async (t) => {
   for (const line of wrong) assert.ok(line.endsWith(': too slow'), line);
 });
 
-/** The exit code for a website that is right in the minutes for which `right(minute)`, and the minute it ended in. */
+/**
+ * The exit code for a website that is right in the minutes for which `right(minute)`, and the minute it ended in.
+ * In the others one file is empty in one encoding.
+ */
 async function outcome(right, ...limit) {
   let minute = 0;
-  const get = site(() => (right(minute) ? null : new Response('')));
+  const get = site((file, encoding) => (right(minute) || file !== 'src/a.js' || encoding !== 'gzip' ? null : new Response('')));
   const code = await run([SITE, ...limit], FILES, { get, log: () => {}, now: () => minute * 60_000, wait: async (ms) => { minute += ms / 60_000; } });
   return [code, minute];
 }
