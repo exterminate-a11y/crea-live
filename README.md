@@ -38,7 +38,7 @@ Without the icon on the home screen there is one more way: Safari deletes what a
 
 A copy is a small file with one house in it. It stays when the houses in the app are gone, as long as you keep the file.
 
-**Save:** tap 🏘️, press **For grown-ups** at the bottom and hold it for 2 seconds, then tap **Save a copy of** the house. The phone puts the file where it keeps downloads, or asks what to do with it. Look in Files or Downloads whether it is there: the app cannot see that, and some phones keep no file from an app on the home screen. The copy does not change along with the house, so save a new one now and then.
+**Save:** tap 🏘️, press **For grown-ups** at the bottom and hold it for 2 seconds, then tap **Save a copy of** the house. The phone puts the file where it keeps downloads, or asks what to do with it. Look in Files or Downloads whether it is there: the app cannot see that, and a phone can refuse the file without a word. The copy does not change along with the house, so save a new one now and then.
 
 **Open:** tap 🏘️, hold **For grown-ups** for 2 seconds, tap **Open a copy**, and pick the file. The house comes into the list as one more house. It never replaces another one, so opening a copy twice gives two houses.
 

@@ -101,6 +101,13 @@ function tell(text) {
   if (waiting.length === 1) showNote();
 }
 
+/** Takes a message back that has done its work. */
+function untell(text) {
+  if (!waiting.includes(text)) return;
+  waiting.splice(waiting.indexOf(text), 1);
+  showNote();
+}
+
 function showNote() {
   note.hidden = waiting.length === 0;
   if (!waiting.length) return;
@@ -221,7 +228,7 @@ export function startApp(view) {
   const shade = el('div', 'shade', { hidden: '', click: () => closeSheet() });
   sheet.hidden = true;
 
-  const housesScreen = createHousesScreen({ session: () => session, press, lock, tell });
+  const housesScreen = createHousesScreen({ session: () => session, press, lock, tell, untell });
 
   // Walk controls
   const back = button('go back', '🔨', 'Back to building', () => {}, 'Build');
@@ -486,6 +493,13 @@ export function startApp(view) {
     session.flush();
     loop.stop();
   }
+
+  started();
+}
+
+/** Takes away the words in index.html about an app that is still loading. They stay when the app does not get this far. */
+function started() {
+  document.getElementById('not-yet')?.remove();
 }
 
 /** Turns off browser gestures that would fight with building. */
@@ -513,8 +527,8 @@ try {
 } catch (e) {
   console.error(e);
   body.dataset.mode = 'broken';
+  started();
   ui.append(el('div', 'broken', { role: 'alert' },
     el('div', 'broken-icon', { text: '🧊', 'aria-hidden': 'true' }), el('p', '', { text: WORDS.no3d })));
 }
 if (view) startApp(view);
-document.getElementById('not-yet')?.remove(); // still there when the app does not get this far

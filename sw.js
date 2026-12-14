@@ -3,9 +3,9 @@
 // old version is open any more; skipWaiting would break that.
 
 // --- written by tools/make-sw.mjs ---
-const VERSION = '301b5c76f4a48030';
+const VERSION = '5bfc41782738aa3a';
 const FILES = {
-  'css/app.css': '2bcfb4e17c52ecf80aee83fd26a5d8d1c8ac928a8384ebe50249d7dc27fdbbca',
+  'css/app.css': 'c5a51327a8dd7ff277bc2705832cb0cbe49d6681c3c29d4b28979aac0d72bb20',
   'icons/icon-180.png': '8b50e2d0414f6d4122adf4629b988fa449896f9648a765abcf57dc401cbdb00e',
   'icons/icon-192.png': 'b4f25433ebc75155b55d5731aeeaf9c07631b380c33966b099cfe25a7e59e7de',
   'icons/icon-512.png': '4fa0b833e94f5a9ea80133c9f34d110691b8fec84bcc9614e346eacb3ab719e0',
@@ -24,19 +24,19 @@ const FILES = {
   'src/model/store.js': 'e3e6691d8b193a14e49bb6701da18a8545b5b1546fbf545f4896954c993427db',
   'src/model/walk.js': '43cb63cc982abd0f8564809b957fc0057dd7bea403d6195c4bef6b9d1fc8260d',
   'src/offline.js': '399695e463df076245c39e4224b4b68f7f0df81d9bf4cc79549312df37f8c1ec',
-  'src/ui/app.js': '98159bd71d4eb71700e014e88841686690813a032973533fb04d9a77709061d0',
+  'src/ui/app.js': 'dbbc7e8b1b3edc8596194f0eb15b71c0cea9466f4ec9d28bde812aefc67490fc',
   'src/ui/copies.js': '98e14055cda6ce52008069fbc4c698e1c7d9625b5f56b6368b2ab39b4a450084',
   'src/ui/dom.js': '63418dc2d6320767f2cd96121ac2f85906c29fbb43bb6e96069586e215b5ffa8',
   'src/ui/gestures.js': 'd7f5b57d767d1b4bd45de1f60a22ece4483c17b414644930bbbf3e98490f02b1',
   'src/ui/groups.js': '1bbd75eb2e5c73708b77c7bcebaec13267bf004a378af14a7988b9820392dbd5',
-  'src/ui/houses.js': '049c204f899f76b2427b43bd7a866cdc89df613eb34dd26f66cb34aaa8235636',
+  'src/ui/houses.js': '90b43d98dab95249dcb0ee12e122f95ca1aa13d8cb4a4331bbb375e971728955',
   'src/ui/loop.js': '5fff3b0d77c7c8e6d769f3a9791062fb551fdbd83c56ab2997c8723a96b9be8e',
   'src/ui/names.js': '7ab0aa20869a17810d471fcdd4bcd6664f775ba8e18f933bd628026e29e88439',
   'src/ui/overlay.js': 'a5192c64f28655c651f0b53b81688302c600cd6cb366d4a752a7585010b22ec7',
   'src/ui/plan.js': '7bb03e90dccea05e8d265e3350ca70dbcb6d03ef3c939077caa599a33c8ae338',
   'src/ui/session.js': '62381ae50c93bb8355b1b19d766cbc0fe0434e16f42756f1312f5f6710b5986a',
   'src/ui/walkinput.js': 'a8ba4c8b8f5ff6d9893fa4c21092e25c8176d247a3f3687eedd27d1a660b07a8',
-  'src/ui/words.js': 'ccc1b0d101ebc483843c68b0dfc33899be81916359923a269cbcabf8525d986c',
+  'src/ui/words.js': 'c8f8fb5ceb569f056cc4caf4daf16ce9ad23801db53e0935943b5b2cac6ae727',
   'src/view/camera.js': '87776a670b2499301e373d956d4e53b590c6eca40dae8d760f6a29814950df2c',
   'src/view/errors.js': 'c0eed2d067c3dfc17a48e6e8cdce1a617a84cd7108f0001f21863e75b5ed9501',
   'src/view/furniture/cook.js': 'c2c5bc1da709f62a17eab1a93ab3a6aad061ff0a4403a2d27dfe3da465207d8d',

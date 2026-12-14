@@ -146,9 +146,19 @@ test('a copy only becomes a download: the app knows no way to send anything', ()
   const src = new URL('../../src/', import.meta.url);
   const files = readdirSync(src, { recursive: true }).filter((file) => file.endsWith('.js'));
   assert.ok(files.length > 30);
+  const uses = [];
   for (const file of files) {
-    assert.doesNotMatch(readFileSync(new URL(file, src), 'utf8'), /\b(canShare|share\s*\(|fetch\s*\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|RTCPeerConnection)/, file);
+    const code = readFileSync(new URL(file, src), 'utf8').replace(/\/\*[^]*?\*\/|(^|\s)\/\/.*$/gm, '');
+    assert.doesNotMatch(code, /\b(fetch|XMLHttpRequest|sendBeacon|WebSocket|WebTransport|EventSource|RTCPeerConnection|postMessage|submit\s*\(|open\s*\(\s*['"`])/, file);
+    // Sharing belongs to the navigator, so everything that is asked of it is listed, however it is written.
+    for (const line of code.split('\n')) if (/\bnavigator\b/.test(line)) uses.push(`${file}: ${line.trim()}`);
   }
+  assert.deepEqual(uses.sort(), [
+    'offline.js: const workers = navigator.serviceWorker;',
+    'offline.js: const { storage } = navigator;',
+    'offline.js: export function startOffline({ navigator, document, now = Date.now }) {',
+    "ui/houses.js: if (navigator.standalone === false) parts.push(el('p', 'houses-words home-first', { text: WORDS.homeFirst }));",
+  ]);
 });
 
 // --- opening ---

@@ -430,6 +430,7 @@ button {
   padding: 24px;
   font-size: 22px;
   text-align: center;
+  pointer-events: none;
   visibility: hidden;
   animation: show 1ms 8s forwards;
 }

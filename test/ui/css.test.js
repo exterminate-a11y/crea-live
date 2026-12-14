@@ -157,14 +157,16 @@ test('the words for an app that does not load wait 8 seconds and then show, also
   for (const [width, height] of [[320, 568], [568, 320]]) {
     assert.equal(value('visibility', ['#not-yet'], width, height), 'hidden');
     assert.equal(value('animation', ['#not-yet'], width, height), 'show 1ms 8s forwards');
+    assert.equal(value('pointer-events', ['#not-yet'], width, height), 'none', 'an older version of the app that does not know it can still be used');
   }
   assert.match(source, /@keyframes show \{ to \{ visibility: visible; \} \}/);
   assert.equal(source.match(/#not-yet/g).length, 1, 'no other rule changes it');
 });
 
 test('no message is longer than a child reads: 23 words', () => {
-  const texts = Object.values(WORDS).flatMap((part) => (typeof part === 'object' ? Object.values(part) : [part])).filter((text) => typeof text === 'string');
-  assert.ok(texts.length > 80, `${texts.length} texts`);
+  const all = Object.values(WORDS).flatMap((part) => (typeof part === 'object' ? Object.values(part) : [part]));
+  const texts = all.map((text) => (typeof text === 'function' ? text('House', 2) : text));
+  assert.ok(texts.length > 80 && texts.every((text) => typeof text === 'string'), `${texts.length} texts`);
   for (const text of texts) {
     const words = text.split(/\s+/).filter((word) => /\p{L}|\d/u.test(word)).length;
     assert.ok(words <= 23, `${words} words: ${text}`);

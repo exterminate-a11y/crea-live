@@ -80,6 +80,7 @@ const { error } = console;
 console.error = () => {};
 const { startApp } = await import('../../src/ui/app.js');
 console.error = error;
+const noWebGL = notYet.gone;
 const broken = { mode: doc.body.dataset.mode, texts: [...ids.ui.all()].map((n) => n.textContent) };
 
 const nodes = () => [...ids.ui.all()];
@@ -114,7 +115,20 @@ const finger = (type, id, x, y, target = ids.view) => fire(target, type, { point
 test('the words for an app that does not load are in the page itself, and go away once the app is there', () => {
   const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
   assert.match(html, /<p id="not-yet">Crea-live is still loading\. [^<]*close Crea-live and open it again later\.<\/p>/);
-  assert.equal(notYet.gone, 1);
+  assert.equal(noWebGL, 1, 'the message about 3D takes their place');
+  assert.equal(afterStart, 1);
+});
+
+test('when the start breaks off, the words about an app that does not load stay', (t) => {
+  const { gone } = notYet;
+  // This start leaves nothing behind for the one the other tests use.
+  for (const target of [ids.view, win, doc]) t.mock.method(target, 'addEventListener', () => {});
+  const before = [...ids.ui.children];
+  assert.throws(() => startApp({ ...createHouseScene(), resize() { throw new Error('broken off'); } }), /broken off/);
+  assert.equal(notYet.gone, gone);
+  ids.ui.children = before;
+  frames.length = 0;
+  store.clear();
 });
 
 test('without WebGL there is a message instead of a blank page', () => {
@@ -137,7 +151,9 @@ const view = {
   setWalker(w) { walkers.push(w); scene.setWalker(w); },
 };
 ids.ui.replaceChildren();
+notYet.gone = 0;
 startApp(view);
+const afterStart = notYet.gone;
 runFrames();
 const houses = createStore(win.localStorage);
 const saved = () => houses.load().house;
@@ -887,6 +903,9 @@ test('the page for the parent opens when its button is held for 2 seconds, and n
       wait(5000);
       assert.equal(page(), WORDS.houses, end);
     });
+    // After a long touch there can be no click, so letting go has to say it.
+    assert.equal(classed('note').hidden, end !== 'pointerup', end);
+    dismiss();
   }
   // Every press starts again.
   withFinger(send, (wait) => {
@@ -913,8 +932,36 @@ test('the page for the parent opens when its button is held for 2 seconds, and n
   assert.equal(page(), WORDS.houses);
   assert.equal(classed('note-text').textContent, WORDS.holdIt);
   assert.match(WORDS.holdIt, /hold it for 2 seconds/);
-  dismiss();
+  // Doing what it says takes it away, and only it.
+  holdForParents();
+  assert.deepEqual([page(), classed('note').hidden], [WORDS.grownUps, true]);
   click('Go back');
+  click('Go back');
+});
+
+test('the finger that held the button for the parent does nothing on the page that came', () => {
+  for (const where of ['button', 'window']) for (const end of ['pointerup', 'pointercancel', 'nothing']) {
+    click('My houses');
+    const held = classed('grown-ups');
+    const target = where === 'button' ? held : win;
+    holdForParents();
+    clicked.length = 0;
+    const save = classed('copy-save');
+    clock += 5000; // it stays down for long
+    if (end !== 'nothing') fire(target, end);
+    fire(save, 'click');
+    assert.equal(clicked.length, end === 'pointerup' ? 0 : 1, `${where}, ${end}`);
+    dismiss();
+    // The next touch is an ordinary one.
+    clicked.length = 0;
+    clock += 1000;
+    for (const type of ['pointerdown', 'pointerup']) fire(win, type);
+    fire(save, 'click');
+    assert.equal(clicked.length, 1, `${where}, ${end}, next touch`);
+    dismiss();
+    click('Go back');
+    click('Go back');
+  }
 });
 
 test('a parent saves a copy of a house from below the list and opens it again, with nothing but files', async () => {

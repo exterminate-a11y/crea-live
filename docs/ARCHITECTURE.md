@@ -109,7 +109,7 @@ Browsers give a page no lock on this storage. A save reads what is there and wri
 
 ### Copies in files
 
-The page "For grown-ups", below the list of houses, opens when its button is held for 2 seconds. Letting go earlier, or scrolling, does not open it, and a tap shows a message that says to hold it. This keeps a child from getting there by accident; it is no lock, because a child who reads the message can do it too.
+The page "For grown-ups", below the list of houses, opens when its button is held for 2 seconds. Letting go earlier, or scrolling, does not open it, and a tap or a short hold shows a message that says to hold it. What is under the finger on the new page gets no click from it. This keeps a child from getting there by accident; it is no lock, because a child who reads the message can do it too.
 
 On that page `src/ui/copies.js` gives a parent a house as a file. It is a download and nothing else: the app has no way to send a house to anybody.
 - `saveCopy(house, name?)` -> null, `'too-big'` or `'failed'`: hands the browser a file with the text of `toJSON(house)`, through a link with `download`. `'too-big'` when the file would be over the limit for opening, `'failed'` when the browser reports an error. Null does not mean that there is a file
@@ -156,7 +156,7 @@ Yaw 0 faces -z; positive yaw turns left. Frames are drawn only when something ch
 
 ## When the app does not start
 
-`index.html` itself has a short text that the app is still loading and what to do when that stays. The stylesheet shows it after 8 seconds, and `src/ui/app.js` takes it away as its last step. So it also appears when a file of the app is missing, empty or broken, and it is gone when the app runs or says that there is no 3D. Nothing can show it when `index.html` does not arrive.
+`index.html` itself has a short text that the app is still loading and what to do when that stays. The stylesheet shows it after 8 seconds, and `src/ui/app.js` takes it away as the last step of the start. So it also appears when a module of the app is missing, empty or broken, and it is gone when the app runs or says that there is no 3D. Nothing can show it when `index.html` does not arrive. Without the stylesheet the text shows at once, but goes away as well when the app starts, which then has no looks.
 
 The version a person sees, at the bottom of the page for grown-ups, is `WORDS.version`; a test compares it with `package.json`. It has nothing to do with the version of the house data or the one in `sw.js`.
 

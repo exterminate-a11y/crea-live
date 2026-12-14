@@ -28,6 +28,7 @@ class Part extends EventTarget {
   *all() { yield this; for (const c of this.children) yield* c.all(); }
 }
 globalThis.document = { createElement: (tag) => new Part(tag) };
+globalThis.window = new EventTarget();
 
 const inside = (part, name) => [...part.all()].filter((p) => p.className.split(' ').includes(name));
 const text = (part, name) => inside(part, name)[0]?.textContent;
@@ -43,7 +44,7 @@ function open(storage) {
     view, store: createStore(storage), clearArea: () => ({ x0: 4, y0: 68, x1: 316, y1: 492 }), say() {}, tell() {}, letGo() {}, report: (e) => { throw e; },
   });
   session.start();
-  const screen = createHousesScreen({ session: () => session, press: (act) => () => act(), lock() {}, tell() {} });
+  const screen = createHousesScreen({ session: () => session, press: (act) => () => act(), lock() {}, tell() {}, untell() {} });
   return { session, screen, page: screen.node };
 }
 

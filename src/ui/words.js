@@ -31,7 +31,7 @@ export const WORDS = {
   // For the parent, below the houses
   homeFirst: 'For grown-ups: add Crea-live to the home screen first. Houses you build here stay here.',
   grownUps: 'For grown-ups',
-  holdIt: 'This page is for grown-ups. Press the button and hold it for 2 seconds.',
+  holdIt: 'This button is for grown-ups. Press it and hold it for 2 seconds.',
   aboutCopies: 'Save a copy of a house as a file. If the house is ever lost here, open its copy.',
   openCopy: 'Open a copy',
   older: 'Older copies',
@@ -65,8 +65,8 @@ export const WORDS = {
 
   // Why the house on the screen got a place of its own in the list, by what was in its place. All are kept.
   twoTabs: {
-    changed: 'Your house changed in two places, so I kept both! Tap 🏘️ to see them. Is Crea-live open twice? Close one.',
-    removed: 'This house was removed, but you changed it here. So I saved it again. Is Crea-live open twice? Close one.',
+    changed: 'Your house changed in two places, so I kept both! Tap 🏘️ to see them. Is Crea-live open twice? Close the other one.',
+    removed: 'This house was removed, but you changed it here. So I saved it again. Is Crea-live open twice? Close the other one.',
     'newer-save': 'A newer Crea-live changed this house too. I kept both! Close Crea-live and open it again.',
   },
 
@@ -85,10 +85,10 @@ export const WORDS = {
     damaged: 'I can’t save this house! What you build now will be gone when you close Crea-live.',
     'newer-save': 'A newer Crea-live changed this house, so I can’t save it here. Close Crea-live and open it again.',
     // ⚠️ is the button that does it.
-    removed: 'This house was removed. Tap ⚠️ to bring it back, or 🏘️ for the others. Is Crea-live open twice? Close one.',
+    removed: 'This house was removed. Tap ⚠️ to bring it back, or 🏘️ for the others. Is Crea-live open twice? Close the other one.',
     missing: 'I can’t save this house! What you build now will be gone when you close Crea-live.',
     full: 'There is no space to save! What you build now will be gone when you close Crea-live.',
-    fullHelp: 'There is no space to save! Tap 🏘️ and remove a house you don’t need, or your new changes will be gone.',
+    fullHelp: 'There is no space to save! Tap 🏘️ and remove a house you don’t need, or what you build now will be gone.',
     unavailable: 'I can’t save here! What you build now will be gone when you close Crea-live.',
   },
   // The stored copy of the open house is gone or broken, and it could not be saved again.
