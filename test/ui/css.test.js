@@ -160,23 +160,34 @@ test('the words for an app that does not load wait 8 seconds and then show, also
     assert.equal(value('animation', ['#not-yet'], width, height), 'show 1ms 8s forwards');
     assert.equal(value('pointer-events', ['#not-yet'], width, height), 'none', 'an older version of the app that does not know it can still be used');
   }
+  const docs = readFileSync(new URL('../../docs/ARCHITECTURE.md', import.meta.url), 'utf8');
+  assert.match(docs, /The stylesheet shows it after 8 seconds/);
   assert.match(source, /@keyframes show \{ to \{ visibility: visible; \} \}/);
   assert.equal(source.match(/#not-yet/g).length, 1, 'no other rule changes it');
 });
 
-/** Every text of the app; the ones that are made for a house get the longest name that can be typed. */
-const texts = Object.values(WORDS).flatMap((part) => (typeof part === 'object' ? Object.values(part) : [part]))
-  .map((text) => (typeof text === 'function' ? text('M'.repeat(24), 12) : text));
+const page = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+/** Every text in words.js, those that are made for a house with the longest name that can be typed, and the one in index.html. */
+const texts = [...Object.values(WORDS).flatMap((part) => (typeof part === 'object' ? Object.values(part) : [part]))
+  .map((text) => (typeof text === 'function' ? text('M'.repeat(24), 12) : text)), /<p id="not-yet">([^<]+)</.exec(page)[1]];
 
-test('every text of the app is in the list of texts that are checked', () => {
+test('every text in words.js is in the list of texts that are checked', () => {
   assert.ok(texts.length > 80, `${texts.length} texts`);
   for (const text of texts) assert.ok(typeof text === 'string' && !/undefined|NaN|\[object/.test(text), String(text));
 });
 
-test('messages about two tabs and full storage say what to do and what is at stake', () => {
-  for (const text of [WORDS.twoTabs.changed, WORDS.twoTabs.removed, WORDS.save.removed]) assert.match(text, / Is Crea-live open twice\? Close the other one\.$/);
-  // A house that was never saved goes as a whole, not only what is new in it.
-  assert.match(WORDS.save.fullHelp, / or what you build now will be gone\.$/);
+test('a message about a house that is not safe says that it or what is new in it will be gone, or how to keep it', () => {
+  const { save, lost, stay, twoTabs } = WORDS;
+  for (const text of [save.damaged, save.missing, save.full, save.fullHelp, save.unavailable]) assert.match(text, /\bwhat you build now will be gone\b/i);
+  for (const text of Object.values(lost)) assert.match(text, /\b(It|this one) will be gone\b/);
+  for (const text of [stay.full, stay.unavailable]) assert.match(text, /\byour new changes will be gone\b/);
+  for (const text of [twoTabs.changed, twoTabs.removed, save.removed]) assert.match(text, / Is Crea-live open twice\? Close the other one\.$/);
+});
+
+test('after a copy the app says where to look and what it means when there is no file, or that it failed', () => {
+  assert.match(WORDS.lookForCopy, /look for the file in Files or Downloads\. If it is not there, the copy was not saved\.$/);
+  assert.match(WORDS.noCopy.failed, /^I could not save the copy\./);
+  assert.match(WORDS.noCopy['too-big'], /too big to save a copy\.$/);
 });
 
 test('no message is longer than a child reads: 23 words', () => {

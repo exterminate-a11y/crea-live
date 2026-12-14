@@ -1,4 +1,4 @@
-// Every message the app shows. Short words, for readers of about eight and up.
+// Every message of the app once it runs; index.html has the one for before that. Short words, for readers of about eight and up.
 export const WORDS = {
   start: 'Tap ➕ to add a room!',
   roomFirst: 'Add a room first!',

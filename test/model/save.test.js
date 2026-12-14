@@ -94,9 +94,16 @@ const SIZES = Array.from({ length: 10 }, (_, n) => n + 3);
 const FAR = 200; // rooms stay this many cells from the middle
 const MOST = Number.MAX_SAFE_INTEGER;
 
+/** The first and last half cell where a thing can stand in a square room: a wall takes 0.2. */
+function endsFor(kind, rot, size) {
+  const { w, d } = itemKind(kind);
+  const [x, z] = (rot % 2 ? [d, w] : [w, d]).map((side) => Math.ceil((side / 2 + 0.2) * 2) / 2);
+  return [{ x, z }, { x: size - x, z: size - z }];
+}
+
 /**
- * Raw saves with every value each field can have: sizes, paint, patterns, kinds of room and furniture, turns,
- * the ends of the land, names, ids and the highest number for the next part.
+ * Raw saves with every size, paint, pattern, kind of room and furniture, and turn, and with the places of rooms and
+ * furniture, names, ids and the number for the next part at their limits and somewhere in between.
  */
 function* everyForm(version) {
   const kinds = version === 1 ? FIRST_KINDS : ITEMS.map(({ kind }) => kind);
@@ -115,13 +122,20 @@ function* everyForm(version) {
   for (const kind of kinds) for (const rot of [0, 1, 2, 3]) for (const [x, z] of [[6, 6], [5.5, 6], [6, 5.5], [5.5, 5.5]]) {
     yield save([room(1, {})], [{ id: 'i2', kind, roomId: 'r1', x, z, rot }]);
   }
+  for (const w of [5, 12]) for (const kind of kinds) for (const rot of [0, 1, 2, 3]) {
+    const [near, far] = endsFor(kind, rot, w);
+    for (const x of [near.x, far.x]) for (const z of [near.z, far.z]) yield save([room(1, { w, d: w })], [{ id: 'i2', kind, roomId: 'r1', x, z, rot }]);
+  }
+  // More rooms with more in them, not in the order of their numbers; a room and a lamp can have the same one.
+  const lamp = (n, roomId, x, z) => ({ id: `i${n}`, kind: 'lamp', roomId, x, z, rot: 0 });
+  yield save([room(7, {}), room(2, { x: 12 }), room(5, { z: 12 })], [lamp(7, 'r2', 1, 1), lamp(3, 'r7', 1, 1), lamp(9, 'r2', 2, 1)]);
   for (const name of ['x', 'x'.repeat(500), '🏰 "\\\n\u0000 é', '\uD83C', '1.5, 2', '__proto__']) yield save([room(1, {})], [], { name });
   for (const id of ['x', 'x'.repeat(100)]) yield save([], [], { id });
   yield save([], [], { nextId: 1 });
   yield save([room(MOST - 1, {})], [], { nextId: MOST });
 }
 
-/** What is in a raw save, to count the forms that were tried. */
+/** What is in a raw save, to count what was tried. */
 function* formsIn(raw) {
   yield `rooms ${raw.rooms.length > 0}`;
   for (const [key, most] of [['name', 500], ['id', 100]]) if ([1, most].includes(raw[key].length)) yield `${key} of ${raw[key].length}`;
@@ -133,27 +147,32 @@ function* formsIn(raw) {
     if (x === FAR - w) yield 'x last';
     if (z === FAR - d) yield 'z last';
   }
+  if (raw.items.length > 1) yield 'more items';
+  for (const { kind, rot, x, z, roomId } of raw.items) {
+    const [near, far] = endsFor(kind, rot, raw.rooms.find(({ id }) => id === roomId).w);
+    for (const [name, end] of Object.entries({ near, far })) for (const axis of ['x', 'z']) if ({ x, z }[axis] === end[axis]) yield `${kind} turned ${rot} ${name} ${axis}`;
+  }
   for (const { kind, rot, x, z } of raw.items) yield* [`${kind} turned ${rot}`, `half x ${x % 1 !== 0}`, `half z ${z % 1 !== 0}`];
 }
 
-/** Every form that has to be there, worked out from the catalogue and the limits and not from what was generated. */
+/** Everything that has to be there, worked out from the catalogue and the limits and not from what was generated. */
 function formsOf(version) {
   const first = version === 1;
   const ids = (what, list) => list.map(({ id }) => `${what} ${id}`);
   return [
     ...ids('type', ROOM_TYPES), ...ids('wall', PAINTS), ...ids('floor', PAINTS), ...SIZES.flatMap((n) => [`w ${n}`, `d ${n}`]),
     ...(first ? ['wallPattern undefined', 'floorPattern undefined'] : [...ids('wallPattern', PATTERNS), ...ids('floorPattern', PATTERNS)]),
-    ...(first ? FIRST_KINDS : ITEMS.map(({ kind }) => kind)).flatMap((kind) => [0, 1, 2, 3].map((rot) => `${kind} turned ${rot}`)),
+    ...(first ? FIRST_KINDS : ITEMS.map(({ kind }) => kind)).flatMap((kind) => [0, 1, 2, 3].flatMap((rot) => ['', ' near x', ' near z', ' far x', ' far z'].map((end) => `${kind} turned ${rot}${end}`))),
     ...['x first', 'x last', 'z first', 'z last', 'half x true', 'half x false', 'half z true', 'half z false'],
     ...['name of 1', 'name of 500', 'id of 1', 'id of 100'],
-    ...['rooms true', 'rooms false', 'nextId 1', `nextId ${MOST}`],
+    ...['more items', 'rooms true', 'rooms false', 'nextId 1', `nextId ${MOST}`],
   ].sort();
 }
 
 const asToday = (raw) => (raw.version === 1 ? upgraded(JSON.stringify(raw)) : raw);
 
 // docs/ARCHITECTURE.md, "House data (version 2)".
-for (const version of [1, 2]) test(`every form a save of version ${version} can have opens unchanged`, () => {
+for (const version of [1, 2]) test(`a save of version ${version} opens unchanged with every size, paint, pattern, kind and turn, and at every limit`, () => {
   const seen = new Map();
   for (const raw of everyForm(version)) {
     const house = fromJSON(JSON.stringify(raw));

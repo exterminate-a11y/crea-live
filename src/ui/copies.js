@@ -22,9 +22,10 @@ function fileName(name) {
 export function saveCopy(house, name = house.name) {
   const file = new Blob([toJSON(house)], { type: 'application/json' });
   if (file.size > MAX_BYTES) return 'too-big';
+  const download = fileName(name);
   // The address stays valid until the app closes: the browser can ask first, and nothing tells when it is done.
   try {
-    el('a', '', { href: URL.createObjectURL(file), download: fileName(name) }).click();
+    el('a', '', { href: URL.createObjectURL(file), download }).click();
   } catch {
     return 'failed';
   }

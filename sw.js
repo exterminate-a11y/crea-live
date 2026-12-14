@@ -3,7 +3,7 @@
 // old version is open any more; skipWaiting would break that.
 
 // --- written by tools/make-sw.mjs ---
-const VERSION = 'ab1052f972d6a5d9';
+const VERSION = '8eebffe9f1acb750';
 const FILES = {
   'css/app.css': 'c5a51327a8dd7ff277bc2705832cb0cbe49d6681c3c29d4b28979aac0d72bb20',
   'icons/icon-180.png': '8b50e2d0414f6d4122adf4629b988fa449896f9648a765abcf57dc401cbdb00e',
@@ -25,7 +25,7 @@ const FILES = {
   'src/model/walk.js': '43cb63cc982abd0f8564809b957fc0057dd7bea403d6195c4bef6b9d1fc8260d',
   'src/offline.js': '399695e463df076245c39e4224b4b68f7f0df81d9bf4cc79549312df37f8c1ec',
   'src/ui/app.js': 'dbbc7e8b1b3edc8596194f0eb15b71c0cea9466f4ec9d28bde812aefc67490fc',
-  'src/ui/copies.js': '98e14055cda6ce52008069fbc4c698e1c7d9625b5f56b6368b2ab39b4a450084',
+  'src/ui/copies.js': '5a2295d425608d2934cd76afa433f916135a2a1eb5c80d29d1e3953476fce474',
   'src/ui/dom.js': '63418dc2d6320767f2cd96121ac2f85906c29fbb43bb6e96069586e215b5ffa8',
   'src/ui/gestures.js': 'd7f5b57d767d1b4bd45de1f60a22ece4483c17b414644930bbbf3e98490f02b1',
   'src/ui/groups.js': '1bbd75eb2e5c73708b77c7bcebaec13267bf004a378af14a7988b9820392dbd5',
@@ -36,7 +36,7 @@ const FILES = {
   'src/ui/plan.js': '7bb03e90dccea05e8d265e3350ca70dbcb6d03ef3c939077caa599a33c8ae338',
   'src/ui/session.js': '62381ae50c93bb8355b1b19d766cbc0fe0434e16f42756f1312f5f6710b5986a',
   'src/ui/walkinput.js': 'a8ba4c8b8f5ff6d9893fa4c21092e25c8176d247a3f3687eedd27d1a660b07a8',
-  'src/ui/words.js': 'c8f8fb5ceb569f056cc4caf4daf16ce9ad23801db53e0935943b5b2cac6ae727',
+  'src/ui/words.js': '996e61a0bb58ed19851115d80d17a7d01e29b5dc8154251585db2c65e2e6839f',
   'src/view/camera.js': '87776a670b2499301e373d956d4e53b590c6eca40dae8d760f6a29814950df2c',
   'src/view/errors.js': 'c0eed2d067c3dfc17a48e6e8cdce1a617a84cd7108f0001f21863e75b5ed9501',
   'src/view/furniture/cook.js': 'c2c5bc1da709f62a17eab1a93ab3a6aad061ff0a4403a2d27dfe3da465207d8d',

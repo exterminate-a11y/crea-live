@@ -150,26 +150,109 @@ test('a browser that refuses to make or take the file is a failure and not a sur
   assert.equal(saveCopy(copy), 'failed');
   t.mock.restoreAll();
   assert.deepEqual([links.length, saveCopy(copy), links.length], [0, null, 1]);
+  assert.throws(() => saveCopy(copy, null), TypeError, 'a mistake in the app is not taken for that');
 });
 
-// docs/ARCHITECTURE.md, "Copies in files": it is a download and nothing else.
-test('a copy only becomes a download: the app knows no way to send anything', () => {
-  const src = new URL('../../src/', import.meta.url);
-  const files = readdirSync(src, { recursive: true }).filter((file) => file.endsWith('.js'));
-  assert.ok(files.length > 30);
-  const uses = [];
-  for (const file of files) {
-    const code = readFileSync(new URL(file, src), 'utf8').replace(/\/\*[^]*?\*\/|(^|\s)\/\/.*$/gm, '');
-    assert.doesNotMatch(code, /\b(fetch|XMLHttpRequest|sendBeacon|WebSocket|WebTransport|EventSource|RTCPeerConnection|postMessage|submit\s*\(|open\s*\(\s*['"`])/, file);
-    // Sharing belongs to the navigator, so everything that is asked of it is listed, however it is written.
-    for (const line of code.split('\n')) if (/\bnavigator\b/.test(line)) uses.push(`${file}: ${line.trim()}`);
+const sources = new URL('../../src/', import.meta.url);
+
+/**
+ * Everything in a piece of code that could reach outside the app, or that makes a thing that could: whole lines with
+ * a name that has to do with addresses or sending, and what is asked of the browser, whatever it is.
+ */
+function reaches(code) {
+  const text = code.replace(/\/\*[^]*?\*\/|(^|\s)\/\/.*$/gm, '$1');
+  const sending = /\b(navigator|location|fetch|XMLHttpRequest|sendBeacon|WebSocket|WebTransport|EventSource|RTCPeerConnection|postMessage|BroadcastChannel|clipboard|execCommand|eval|Function|Worker|Image|Audio|\w*Loader|innerHTML|outerHTML|insertAdjacentHTML|cookie|requestSubmit)\b|\b(import|url)\s*\(|\.submit\b|(?<![.\w])open\s*\(/;
+  const addresses = /\b(href|src|srcset|srcdoc|action|formaction|ping|poster|mailto|sms|tel|https?)\b|(?<![.\w])el\(\s*["'`](a|form)["'`]/i;
+  const found = new Set();
+  for (const line of text.split('\n')) {
+    const whole = /(?<![.\w])(window|document|globalThis|self)\b(?!\s*(\?\.|\.)\s*\w)/; // handed on, or asked in a way that hides the name
+    if (sending.test(line) || addresses.test(line) || whole.test(line)) found.add(line.trim());
   }
-  assert.deepEqual(uses.sort(), [
-    'offline.js: const workers = navigator.serviceWorker;',
-    'offline.js: const { storage } = navigator;',
-    'offline.js: export function startOffline({ navigator, document, now = Date.now }) {',
-    "ui/houses.js: if (navigator.standalone === false) parts.push(el('p', 'houses-words home-first', { text: WORDS.homeFirst }));",
-  ]);
+  for (const [, owner, member] of text.matchAll(/(?<![.\w])(window|document|globalThis|self)\s*(?:\?\.|\.)\s*(\w+)/g)) found.add(`${owner}.${member}`);
+  // Things the browser makes; the ones of the app and of three.js are imported or declared.
+  const own = new Set([...text.matchAll(/\bimport\s*\{([^}]*)\}/g)].flatMap((m) => m[1].split(',').map((name) => name.trim().split(/\s+as\s+/).at(-1))));
+  for (const [, name] of text.matchAll(/\bclass\s+(\w+)/g)) own.add(name);
+  for (const [, made] of text.matchAll(/\bnew\s+([\w.]+)\s*\(/g)) if (!own.has(made)) found.add(`new ${made}`);
+  for (const [, tag] of text.matchAll(/(?<![.\w])el\(\s*([^,)]+)/g)) found.add(`<${tag}>`);
+  for (const [, tag] of text.matchAll(/\bcreateElement(?:NS)?\s*\(\s*([^)]*)/g)) found.add(`createElement ${tag}`);
+  for (const [, key] of text.matchAll(/\bsetAttribute(?:NS)?\s*\(\s*([^,]*)/g)) found.add(`attribute ${key}`);
+  return found;
+}
+
+const KNOWN = [
+  "<'a'>",
+  "<'button'>",
+  "<'div'>",
+  "<'form'>",
+  "<'h2'>",
+  "<'h3'>",
+  "<'input'>",
+  "<'nav'>",
+  "<'p'>",
+  "<'section'>",
+  "<'span'>",
+  '<tag>',
+  "attribute 'aria-current'",
+  "attribute 'aria-label'",
+  "attribute 'aria-pressed'",
+  "attribute 'color'",
+  "attribute 'normal'",
+  "attribute 'position'",
+  "attribute 'type'",
+  "attribute 'uv'",
+  'attribute k',
+  "const form = el('form', 'name-form', {}, input, ok);",
+  'const workers = navigator.serviceWorker;',
+  'const { storage } = navigator;',
+  'createElement tag',
+  'document.addEventListener',
+  'document.body',
+  'document.createElement',
+  'document.getElementById',
+  'document.hidden',
+  "el('a', '', { href: URL.createObjectURL(file), download }).click();",
+  'export function startOffline({ navigator, document, now = Date.now }) {',
+  'for (const at of [b, window]) for (const name of ends) at.addEventListener(name, end, true);',
+  'for (const at of [b, window]) for (const name of ends) at.removeEventListener(name, end, true);',
+  'globalThis.devicePixelRatio',
+  'globalThis.document',
+  "if (navigator.standalone === false) parts.push(el('p', 'houses-words home-first', { text: WORDS.homeFirst }));",
+  'new Blob',
+  'new Error',
+  'new Float32Array',
+  'new Float64Array',
+  'new Int32Array',
+  'new Intl.Segmenter',
+  'new Map',
+  'new ResizeObserver',
+  'new Set',
+  'new Uint16Array',
+  'new Uint32Array',
+  'new Uint8Array',
+  'new WeakMap',
+  'new WeakSet',
+  'open(id) {',
+  'startOffline(window);',
+  'window.addEventListener',
+  'window.localStorage',
+  'window.scrollTo',
+];
+
+// docs/ARCHITECTURE.md, "Copies in files": it is a download and nothing else.
+test('a copy only becomes a download: everything in the app that could reach outside it is known', () => {
+  const files = readdirSync(sources, { recursive: true }).filter((file) => file.endsWith('.js'));
+  assert.ok(files.length > 30);
+  const found = new Set(files.flatMap((file) => [...reaches(readFileSync(new URL(file, sources), 'utf8'))]));
+  assert.deepEqual([...found].sort(), KNOWN, 'look whether the new thing can send a house, and what docs/ARCHITECTURE.md says about that');
+  // And it would be noticed if there were more.
+  for (const way of [
+    "location.href = 'mailto:?body=' + text;", 'location = to;', 'window.location.assign(to);', "window['loca' + 'tion'] = to;", 'document.location = to;',
+    "el('a', '', { href: `mailto:?body=${text}` }).click();", "el('a', '', props).click();", "link.setAttribute('href', to);", 'link.href = to;', "const link = document.createElement('a');",
+    'window.open(to);', 'open(to);', 'const { open: show } = window; show(to);', 'globalThis.open(to);', 'globalThis?.[name](to);',
+    "new Image().src = 'x.png?' + text;", 'picture.src = to;', "el('img', '', { SRC: to });", "b.style.background = `url(${to})`;", 'new Audio(to);', 'new TextureLoader().load(to);',
+    "el('form', '', { action: to }).submit();", "el('iframe', '', props);", 'page.innerHTML = text;', 'import(to);', 'new Function(text)();',
+    'navigator.share({ text });', "navigator?.['share']?.({ text });", 'navigator.clipboard.writeText(text);', 'navigator.sendBeacon(to, text);', 'fetch(to);', 'new WebSocket(to);', 'new Request(to);', 'window.print();',
+  ]) assert.ok([...reaches(way)].some((use) => !KNOWN.includes(use)), way);
 });
 
 // --- opening ---
