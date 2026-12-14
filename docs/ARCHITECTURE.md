@@ -156,4 +156,16 @@ Yaw 0 faces -z; positive yaw turns left. Frames are drawn only when something ch
 
 `sw.js` keeps a complete copy of one version of the app on the phone, so it opens without a network. `src/offline.js` registers it and asks the browser to keep saved data. Files are checked against their hashes, so versions never mix. A new version is fetched in the background and used once every page of the old one is closed; a reload is not enough. The list of files in `sw.js` is written by `node tools/make-sw.mjs`, which has to run after the last change, with the result in the same commit; a test fails when it is out of date.
 
+A phone that already has the app keeps working when a listed file arrives wrong, because the new copy is then refused. Nothing guards `sw.js` itself or a first visit, so the website has to send every file right.
+
+## Publishing
+
+`.github/workflows/publish.yml` puts `main` on GitHub Pages, which needs "GitHub Actions" as the source in the repository's Pages settings. After that `tools/check-live.mjs` compares the files of the app, `sw.js` and the address itself with the commit, as browsers ask for them, with gzip only and uncompressed. All of them have to stay right for 11 minutes, because GitHub Pages keeps answers for 10. It has sent empty files after a publish it called successful. The check sees only the servers near the machine it runs on, and does not look at content types.
+
+Everything in the repository is published except hidden files and folders. Published but not checked, because the app does not load them: `README.md`, `package.json`, `docs/`, `test/`, `tools/` and `vendor/three/LICENSE`.
+
+A failed check does not repair or take back anything. Publish again with "Run workflow" for `main`. "Re-run all jobs" publishes the commit of that run again: after a newer push it puts the older version back on the website, and the check passes because it compares with that same older commit. "Re-run failed jobs" after a failed check only checks again.
+
+## Storage on an iPhone
+
 An iPhone home-screen app has its own storage, apart from Safari's. A house is moved between them as a file, saved and opened on the phone.

@@ -1,10 +1,10 @@
 // index.html, the manifest, the icons and the list in sw.js have to agree with each other and with the files.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
-import { makeSw } from '../../tools/make-sw.mjs';
+import { APP, NOT_APP, listFiles, makeSw } from '../../tools/make-sw.mjs';
 
 const ROOT = new URL('../../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, ROOT), 'utf8');
@@ -60,6 +60,22 @@ test('everything the app loads exists, is inside the app and is on the list', ()
     assert.ok(existsSync(new URL(file, ROOT)), `${file} is missing`);
     assert.ok(listed.includes(file), `${file} is not in sw.js`);
   }
+});
+
+test('everything in the repository is known to be part of the app or not', () => {
+  const ignored = (existsSync(new URL('.gitignore', ROOT)) ? read('.gitignore') : '').split('\n').map((line) => line.replace(/\/$/, ''));
+  const unknown = readdirSync(ROOT).filter((name) => !APP.includes(name) && !Object.hasOwn(NOT_APP, name)
+    && !name.startsWith('.') && !ignored.includes(name)); // hidden files are not published
+  assert.deepEqual(unknown, [], 'add it to APP or NOT_APP in tools/make-sw.mjs');
+  for (const name of [...APP, ...Object.keys(NOT_APP)]) assert.ok(existsSync(new URL(name, ROOT)), `${name} is gone`);
+  assert.deepEqual(APP.filter((name) => Object.hasOwn(NOT_APP, name)), []);
+});
+
+test('a link in a folder of the app is refused instead of left out', () => {
+  const entry = (parentPath, name, kind) => ({ parentPath, name, isFile: () => kind === 'file', isDirectory: () => kind === 'folder' });
+  const others = [entry('/app', 'src', 'folder'), entry('/app/src', 'b.js', 'file'), entry('/app/src', '.hidden', 'file'), entry('/app/test', 'link.js', 'link')];
+  assert.deepEqual(listFiles('/app', others), ['src/b.js']);
+  assert.throws(() => listFiles('/app', [...others, entry('/app/src', 'a.js', 'link')]), /src\/a\.js is neither/);
 });
 
 test('the list has only files of the app', () => {
