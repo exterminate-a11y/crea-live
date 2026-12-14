@@ -176,7 +176,7 @@ test('every text in words.js is in the list of texts that are checked', () => {
   for (const text of texts) assert.ok(typeof text === 'string' && !/undefined|NaN|\[object/.test(text), String(text));
 });
 
-test('every message about a house that could not be opened, saved or kept says what will be gone, or what to do, or that it is safe', () => {
+test('the messages in load, save, lost, stay, keep and twoTabs say what will be gone, or what to do, or that the house is safe', () => {
   const built = /\bwhat you build now will be gone( when you close Crea-live)?\.$/i;
   const house = /\b(It will be gone when you close Crea-live|this one will be gone)\.$/;
   const changes = /\bIf I (leave|do), your new changes will be gone\.$/;
