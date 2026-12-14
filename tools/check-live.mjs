@@ -23,7 +23,8 @@ export function appFiles(root) {
 
 /**
  * Asks `address` once for every file in every encoding: how many answers were `right`, and a line for each that was
- * `wrong`. A redirect is wrong, because browsers take no service worker from one. Only an answer that was compared and is the same counts as right; whatever else happens is wrong.
+ * `wrong`. Only an answer that was compared and is the same counts as right; whatever else happens is wrong. So is a
+ * redirect, because browsers take no service worker from one.
  */
 export async function look(address, files, get = fetch) {
   let right = 0;
