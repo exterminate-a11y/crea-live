@@ -109,15 +109,17 @@ Browsers give a page no lock on this storage. A save reads what is there and wri
 
 ### Copies in files
 
-`src/ui/copies.js` gives a parent a house as a file, from the page "For grown-ups" below the list of houses:
-- `saveCopy(house)` -> boolean: hands the browser a file with the text of `toJSON(house)`, through a link with `download`. False when the file would be over the limit for opening
+The page "For grown-ups", below the list of houses, opens when its button is held for 2 seconds. Letting go earlier, or scrolling, does not open it, and a tap or a short hold shows a message that says to hold it. What is under the finger on the new page gets no click from it. This keeps a child from getting there by accident; it is no lock, because a child who reads the message can do it too.
+
+On that page `src/ui/copies.js` gives a parent a house as a file. It is a download and nothing else: the app has no way to send a house to anybody.
+- `saveCopy(house, name?)` -> null, `'too-big'` or `'failed'`: hands the browser a file with the text of `toJSON(house)`, through a link with `download`. `'too-big'` when the file would be over the limit for opening, `'failed'` when the browser reports an error. Null does not mean that there is a file
 - `readCopy(file)` -> a promise of `{ text, problem }`. A file over 500 KB (512,000 bytes) is `'too-big'` and is not read; one that cannot be read is `'unreadable'`
 
 For a file, the session's `openCopy(text)` does the rest: it checks the text with `fromJSON`, saves what is unsaved in the open house as before opening any other, and puts the new one in the store with `add`. Opening the same file twice gives two houses. When a file cannot be opened, the player is told why, no house is added, and the open house stays. As with any save, the last removed house is given up when the new one needs its space.
 
 The same page shows "Older copies" when there are any. The first public version had one house, and put a save that was in its way under `crea-live.backup`, `crea-live.backup.2` to `.100` or `crea-live.backup.other-tab`. These keys are only read. A copy with the same name, rooms and furniture as a house in the list, or as a copy before it, is left out. Tapping one opens it with `openCopy`, as one more house; nothing is taken over by itself. One that cannot be read is named with the reason and stays where it is.
 
-Only houses that can be read are offered for saving. The open one is saved as it is on the screen, also when the storage is full. The app cannot see whether the browser kept the file.
+Only houses that can be read are offered for saving. The open one is saved as it is on the screen, also when the storage is full. The app cannot see whether the browser kept the file, so a message after every copy asks the parent to look for it.
 
 ### Houses with the same name
 
@@ -152,6 +154,12 @@ Yaw 0 faces -z; positive yaw turns left. Frames are drawn only when something ch
 `src/view/furniture/*.js`: one file per group, each exporting `MODELS`: `{ kind(mesher, w, d, h) }` and `GLOW`: `{ kind: { x, y, z, color } }`, the middle and colour of the bright part of items that glow.
 `src/view/items.js`: joins them; `itemGlow(kind)` gives the glow or null; `buildItem(kind)` -> `THREE.Group`, centred on the footprint, standing on y = 0.
 
+## When the app does not start
+
+`index.html` itself has a short text that the app is still loading and what to do when that stays. The stylesheet shows it after 8 seconds, and `src/ui/app.js` takes it away as the last step of the start. So it also appears when a module of the app is missing, empty or broken, and it is gone when the app runs or says that there is no 3D. Nothing can show it when `index.html` does not arrive. Without the stylesheet the text shows at once, but goes away as well when the app starts, which then has no looks.
+
+The version a person sees, at the bottom of the page for grown-ups, is `WORDS.version`; a test compares it with `package.json`. It has nothing to do with the version of the house data or the one in `sw.js`.
+
 ## Offline
 
 `sw.js` keeps a complete copy of one version of the app on the phone, so it opens without a network. `src/offline.js` registers it and asks the browser to keep saved data. Files are checked against their hashes, so versions never mix. A new version is fetched in the background and used once every page of the old one is closed; a reload is not enough. The list of files in `sw.js` is written by `node tools/make-sw.mjs`, which has to run after the last change, with the result in the same commit; a test fails when it is out of date.
@@ -164,7 +172,7 @@ A phone that already has the app keeps working when a listed file arrives wrong,
 
 Everything in the repository is published except hidden files and folders. Published but not checked, because the app does not load them: `README.md`, `package.json`, `docs/`, `test/`, `tools/` and `vendor/three/LICENSE`.
 
-A failed check does not repair or take back anything. Publish again with "Run workflow" for `main`. "Re-run all jobs" publishes the commit of that run again: after a newer push it puts the older version back on the website, and the check passes because it compares with that same older commit. "Re-run failed jobs" after a failed check only checks again.
+A failed check does not repair or take back anything. Publish again with "Run workflow" for `main`. "Re-run all jobs" publishes the commit of that run again: after a newer push it puts the older version back on the website, and the check passes because it compares with that same older commit. "Re-run failed jobs" after a failed check only checks again. Wait for one publish to finish before the next push: with two close together the older one can come last, and then its check passes as well. "Run workflow" for `main` puts that right.
 
 ## Storage on an iPhone
 

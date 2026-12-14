@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { fromJSON, toJSON } from '../../src/model/save.js';
 import { createHistory } from '../../src/model/history.js';
 import { createHouse, paintRoom } from '../../src/model/house.js';
-import { itemKind, PAINTS } from '../../src/model/catalog.js';
+import { itemKind, ITEMS, PAINTS, PATTERNS, ROOM_TYPES } from '../../src/model/catalog.js';
 import { assertLegal, plan, random, randomHouse } from './helpers.js';
 
 const code = (expected) => (err) => err.name === 'ModelError' && err.code === expected;
@@ -88,12 +88,139 @@ test('a save from the first version opens with everything in it unchanged', () =
   assert.deepEqual(fromJSON(toJSON(house)), house);
 });
 
-test('every house the first version could write opens unchanged', () => {
-  const old = ['bed', 'sofa', 'table', 'lamp', 'toilet', 'arcade'];
+/** The furniture of the first version. Its rooms, paint and limits are the ones of today. */
+const FIRST_KINDS = ['bed', 'sofa', 'table', 'lamp', 'toilet', 'arcade'];
+const SIZES = Array.from({ length: 10 }, (_, n) => n + 3);
+const FAR = 200; // rooms stay this many cells from the middle
+const MOST = Number.MAX_SAFE_INTEGER;
+
+/** The first and last half cell where a thing can stand in a square room: a wall takes 0.2. */
+function endsFor(kind, rot, size) {
+  const { w, d } = itemKind(kind);
+  const [x, z] = (rot % 2 ? [d, w] : [w, d]).map((side) => Math.ceil((side / 2 + 0.2) * 2) / 2);
+  return [{ x, z }, { x: size - x, z: size - z }];
+}
+
+/**
+ * Raw saves with every size, paint, pattern, kind of room and furniture, and turn, and with the places of rooms and
+ * furniture, names, ids and the number for the next part at their limits and somewhere in between.
+ */
+function* everyForm(version) {
+  const kinds = version === 1 ? FIRST_KINDS : ITEMS.map(({ kind }) => kind);
+  const looks = version === 1 ? [null] : PATTERNS.map(({ id }) => id);
+  const room = (n, { x = 0, z = 0, w = 12, d = 12, type = 'bedroom', wall = 'snow', floor = 'wood', look = 'plain', under = look }) => ({
+    id: `r${n}`, type, x, z, w, d, wall, floor, ...(version === 1 ? {} : { wallPattern: look, floorPattern: under }),
+  });
+  const save = (rooms, items = [], rest = {}) => ({ version, id: 'form', name: 'Form', nextId: 100, rooms, items, ...rest });
+  yield save([]);
+  for (const w of SIZES) for (const d of SIZES) {
+    // One room in every corner of the land.
+    yield save([[-FAR, -FAR], [FAR - w, -FAR], [-FAR, FAR - d], [FAR - w, FAR - d]].map(([x, z], n) => room(n + 1, { x, z, w, d })));
+  }
+  for (const { id: type } of ROOM_TYPES) for (const { id: wall } of PAINTS) for (const { id: floor } of PAINTS) yield save([room(1, { type, wall, floor })]);
+  for (const look of looks) for (const under of looks) if (look) yield save([room(1, { look, under })]);
+  for (const kind of kinds) for (const rot of [0, 1, 2, 3]) for (const [x, z] of [[6, 6], [5.5, 6], [6, 5.5], [5.5, 5.5]]) {
+    yield save([room(1, {})], [{ id: 'i2', kind, roomId: 'r1', x, z, rot }]);
+  }
+  for (const w of [5, 12]) for (const kind of kinds) for (const rot of [0, 1, 2, 3]) {
+    const [near, far] = endsFor(kind, rot, w);
+    for (const x of [near.x, far.x]) for (const z of [near.z, far.z]) yield save([room(1, { w, d: w })], [{ id: 'i2', kind, roomId: 'r1', x, z, rot }]);
+  }
+  // More rooms with more in them, not in the order of their numbers; a room and a lamp can have the same one.
+  const lamp = (n, roomId, x, z) => ({ id: `i${n}`, kind: 'lamp', roomId, x, z, rot: 0 });
+  yield save([room(7, {}), room(2, { x: 12 }), room(5, { z: 12 })], [lamp(7, 'r2', 1, 1), lamp(3, 'r7', 1, 1), lamp(9, 'r2', 2, 1)]);
+  for (const name of ['x', 'x'.repeat(500), '🏰 "\\\n\u0000 é', '\uD83C', '1.5, 2', '__proto__']) yield save([room(1, {})], [], { name });
+  for (const id of ['x', 'x'.repeat(100)]) yield save([], [], { id });
+  yield save([], [], { nextId: 1 });
+  yield save([room(MOST - 1, {})], [], { nextId: MOST });
+}
+
+/** What is in a raw save, to count what was tried. */
+function* formsIn(raw) {
+  yield `rooms ${raw.rooms.length > 0}`;
+  for (const [key, most] of [['name', 500], ['id', 100]]) if ([1, most].includes(raw[key].length)) yield `${key} of ${raw[key].length}`;
+  if (raw.nextId === 1 || raw.nextId === MOST) yield `nextId ${raw.nextId}`;
+  for (const { type, wall, floor, w, d, x, z, wallPattern, floorPattern } of raw.rooms) {
+    yield* [`type ${type}`, `wall ${wall}`, `floor ${floor}`, `w ${w}`, `d ${d}`, `wallPattern ${wallPattern}`, `floorPattern ${floorPattern}`];
+    if (x === -FAR) yield 'x first';
+    if (z === -FAR) yield 'z first';
+    if (x === FAR - w) yield 'x last';
+    if (z === FAR - d) yield 'z last';
+  }
+  if (raw.items.length > 1) yield 'more items';
+  for (const { kind, rot, x, z, roomId } of raw.items) {
+    const [near, far] = endsFor(kind, rot, raw.rooms.find(({ id }) => id === roomId).w);
+    for (const [name, end] of Object.entries({ near, far })) for (const axis of ['x', 'z']) if ({ x, z }[axis] === end[axis]) yield `${kind} turned ${rot} ${name} ${axis}`;
+  }
+  for (const { kind, rot, x, z } of raw.items) yield* [`${kind} turned ${rot}`, `half x ${x % 1 !== 0}`, `half z ${z % 1 !== 0}`];
+}
+
+/** Everything that has to be there, worked out from the catalogue and the limits and not from what was generated. */
+function formsOf(version) {
+  const first = version === 1;
+  const ids = (what, list) => list.map(({ id }) => `${what} ${id}`);
+  return [
+    ...ids('type', ROOM_TYPES), ...ids('wall', PAINTS), ...ids('floor', PAINTS), ...SIZES.flatMap((n) => [`w ${n}`, `d ${n}`]),
+    ...(first ? ['wallPattern undefined', 'floorPattern undefined'] : [...ids('wallPattern', PATTERNS), ...ids('floorPattern', PATTERNS)]),
+    ...(first ? FIRST_KINDS : ITEMS.map(({ kind }) => kind)).flatMap((kind) => [0, 1, 2, 3].flatMap((rot) => ['', ' near x', ' near z', ' far x', ' far z'].map((end) => `${kind} turned ${rot}${end}`))),
+    ...['x first', 'x last', 'z first', 'z last', 'half x true', 'half x false', 'half z true', 'half z false'],
+    ...['name of 1', 'name of 500', 'id of 1', 'id of 100'],
+    ...['more items', 'rooms true', 'rooms false', 'nextId 1', `nextId ${MOST}`],
+  ].sort();
+}
+
+const asToday = (raw) => (raw.version === 1 ? upgraded(JSON.stringify(raw)) : raw);
+
+// docs/ARCHITECTURE.md, "House data (version 2)".
+for (const version of [1, 2]) test(`a save of version ${version} opens unchanged with every size, paint, pattern, kind and turn, and at every limit`, () => {
+  const seen = new Map();
+  for (const raw of everyForm(version)) {
+    const house = fromJSON(JSON.stringify(raw));
+    assert.deepEqual(house, asToday(raw));
+    assert.deepEqual(fromJSON(toJSON(house)), house);
+    for (const form of formsIn(raw)) seen.set(form, (seen.get(form) ?? 0) + 1);
+  }
+  assert.deepEqual([...seen.keys()].sort(), formsOf(version));
+});
+
+test('houses as the first version left them after building open unchanged', () => {
   for (let seed = 1; seed <= 60; seed++) {
-    const house = randomHouse(random(seed), seed % 8, seed % 8 ? seed : 0, old);
+    const house = randomHouse(random(seed), seed % 8, seed % 8 ? seed : 0, FIRST_KINDS);
     const text = JSON.stringify({ ...house, version: 1, rooms: house.rooms.map(({ wallPattern, floorPattern, ...room }) => room) });
     assert.deepEqual(fromJSON(text), house);
+  }
+});
+
+/** JSON by hand, with other ways to write the same. */
+function written(value, { number = String, text = JSON.stringify, gap = '', list = (keys) => keys }) {
+  const part = (inner) => written(inner, { number, text, gap, list });
+  if (typeof value === 'number') return number(value);
+  if (typeof value === 'string') return text(value);
+  if (Array.isArray(value)) return `[${gap}${value.map(part).join(`${gap},${gap}`)}${gap}]`;
+  return `{${gap}${list(Object.entries(value)).map(([key, inner]) => `${text(key)}${gap}:${gap}${part(inner)}`).join(`${gap},${gap}`)}${gap}}`;
+}
+
+test('the same save written another way, as another program could leave a file, is the same house', () => {
+  const ways = {
+    'on lines': { gap: '\n  ' },
+    'with tabs and other line ends': { gap: ' \t\r\n' },
+    'with a decimal part': { number: (n) => (Number.isInteger(n) ? `${n}.0` : `${n}0`) },
+    'with an exponent': { number: (n) => n.toExponential() },
+    'with a large exponent letter and no plus': { number: (n) => n.toExponential().replace('e+', 'E') },
+    'with a minus before nothing': { number: (n) => (n === 0 ? '-0' : String(n)) },
+    'with every sign as a number': { text: (s) => `"${Array.from({ length: s.length }, (_, n) => `\\u${s.charCodeAt(n).toString(16).padStart(4, '0')}`).join('')}"` },
+    'the other way round': { list: (entries) => entries.toReversed() },
+    'with fields nobody knows': { list: (entries) => [['later', [[], 1]], ...entries] },
+  };
+  for (const [name, way] of Object.entries(ways)) {
+    let changed = 0;
+    for (const version of [1, 2]) for (const raw of everyForm(version)) {
+      const plain = JSON.stringify(raw);
+      const text = written(raw, way);
+      if (text !== plain) changed++;
+      assert.deepEqual(fromJSON(text), asToday(raw), name);
+    }
+    assert.ok(changed > 1000, `${name}: ${changed}`);
   }
 });
 

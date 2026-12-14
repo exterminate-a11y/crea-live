@@ -1,5 +1,6 @@
 // Copies of houses in files: what is written, what is read, and what opening one does to the houses here.
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { resolveObjectURL } from 'node:buffer';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,9 +28,12 @@ globalThis.document = {
 /** Saves a copy and gives the file as the phone keeps it; null when there is none. */
 async function download(house) {
   links.length = 0;
-  const saved = saveCopy(house);
-  assert.equal(links.length, saved ? 1 : 0);
-  if (!saved) return null;
+  const problem = saveCopy(house);
+  assert.equal(links.length, problem ? 0 : 1);
+  if (problem) {
+    assert.equal(problem, 'too-big');
+    return null;
+  }
   const [{ tag, href, download: name }] = links;
   assert.equal(tag, 'a');
   const blob = resolveObjectURL(href);
@@ -62,17 +66,26 @@ test('a house that is saved as a file and opened again is the same house, whatev
     let turned = house;
     for (let i = 0; i < 4 && item; i++) houses.push((turned = rotateItem(turned, item)));
   }
+  // Every size, and all paint and patterns on walls and floors.
+  for (let w = 3; w <= 12; w++) for (let d = 3; d <= 12; d++) {
+    const base = plan([[0, 0, w, d]]);
+    const [wall, floor] = [PAINTS[w % PAINTS.length].id, PAINTS[d % PAINTS.length].id];
+    const [wallPattern, floorPattern] = [PATTERNS[w % PATTERNS.length].id, PATTERNS[d % PATTERNS.length].id];
+    houses.push({ ...base, rooms: [{ ...base.rooms[0], wall, floor, wallPattern, floorPattern }] });
+  }
   for (const house of houses) {
     const { text, problem } = await readCopy(await download(house));
     assert.equal(problem, null);
     assert.deepEqual(fromJSON(text), fromJSON(toJSON(house)));
     assert.deepEqual({ ...fromJSON(text) }, { ...house });
-    for (const room of house.rooms) seen.add(`type ${room.type}`).add(`paint ${room.wall}`).add(`paint ${room.floor}`).add(`pattern ${room.wallPattern}`).add(`pattern ${room.floorPattern}`);
-    for (const item of house.items) seen.add(`kind ${item.kind}`).add(`rot ${item.rot}`);
+    for (const room of house.rooms) for (const key of ['type', 'wall', 'floor', 'wallPattern', 'floorPattern', 'w', 'd']) seen.add(`${key} ${room[key]}`);
+    for (const item of house.items) seen.add(`${item.kind} turned ${item.rot}`);
   }
-  for (const [what, ids] of Object.entries({
-    type: ROOM_TYPES.map(({ id }) => id), paint: PAINTS.map(({ id }) => id), pattern: PATTERNS.map(({ id }) => id), kind: ITEMS.map(({ kind }) => kind), rot: [0, 1, 2, 3],
-  })) for (const id of ids) assert.ok(seen.has(`${what} ${id}`), `${what} ${id}`);
+  const ids = (list) => list.map(({ id }) => id);
+  const sizes = Array.from({ length: 10 }, (_, n) => n + 3);
+  const forms = { type: ids(ROOM_TYPES), wall: ids(PAINTS), floor: ids(PAINTS), wallPattern: ids(PATTERNS), floorPattern: ids(PATTERNS), w: sizes, d: sizes };
+  for (const { kind } of ITEMS) forms[`${kind} turned`] = [0, 1, 2, 3];
+  assert.deepEqual([...seen].sort(), Object.entries(forms).flatMap(([what, all]) => all.map((one) => `${what} ${one}`)).sort());
 });
 
 test('the file has a name that can be read and that every phone takes', async () => {
@@ -125,6 +138,126 @@ test('a copy that would be too big to open is not saved, down to the byte', asyn
   const { text } = await readCopy(await download(most));
   assert.deepEqual({ ...fromJSON(text) }, most);
   assert.equal(await download(big('x'.repeat(2 + spare))), null);
+});
+
+// docs/ARCHITECTURE.md, "Copies in files": what saveCopy gives.
+test('a browser that refuses to make or take the file is a failure and not a surprise', (t) => {
+  const refuse = () => { throw new Error('no'); };
+  links.length = 0;
+  t.mock.method(URL, 'createObjectURL', refuse);
+  assert.equal(saveCopy(copy), 'failed');
+  t.mock.restoreAll();
+  t.mock.method(document, 'createElement', () => ({ setAttribute() {}, append() {}, click: refuse }));
+  assert.equal(saveCopy(copy), 'failed');
+  t.mock.restoreAll();
+  assert.deepEqual([links.length, saveCopy(copy), links.length], [0, null, 1]);
+  assert.throws(() => saveCopy(copy, null), TypeError, 'a mistake in the app is not taken for that');
+});
+
+const sources = new URL('../../src/', import.meta.url);
+
+/**
+ * What in a piece of code could reach outside the app, as far as its text shows: whole lines with a name that has to
+ * do with addresses or sending, what is asked of the window and the page by name, the things made with `new`, and the
+ * elements and attributes. Code that hides what it does on purpose can get past it.
+ */
+function reaches(code) {
+  // Only comments on lines of their own are left out, because a text in the code can have the signs of a comment too.
+  const text = code.replace(/^[ \t]*(\/\*[^]*?\*\/|\/\/.*$)/gm, '');
+  const sending = /\b(navigator|location|fetch|XMLHttpRequest|sendBeacon|WebSocket|WebTransport|EventSource|RTCPeerConnection|postMessage|BroadcastChannel|clipboard|execCommand|eval|Function|Worker|Image|Audio|\w*Loader|innerHTML|outerHTML|insertAdjacentHTML|cookie|requestSubmit|show\w*Picker|clipboardData|dataTransfer|setHTMLUnsafe)\b|\b(import|url)\s*\(|\.submit\b|(?<![.\w])(open|print)\s*\(/;
+  const addresses = /\b(href|src|srcset|srcdoc|action|formaction|ping|poster|mailto|sms|tel|https?)\b|(?<![.\w])el\(\s*["'`](a|form)["'`]/i;
+  const found = new Set();
+  for (const line of text.split('\n')) {
+    const whole = /(?<![.\w])(window|document|globalThis|self)\b(?!\s*(\?\.|\.)\s*\w)/; // handed on, or asked in a way that hides the name
+    if (sending.test(line) || addresses.test(line) || whole.test(line)) found.add(line.trim());
+  }
+  for (const [, owner, member] of text.matchAll(/(?<![.\w])(window|document|globalThis|self)\s*(?:\?\.|\.)\s*(\w+)/g)) found.add(`${owner}.${member}`);
+  // Things the browser makes; the ones of the app and of three.js are imported or declared.
+  const own = new Set([...text.matchAll(/\bimport\s*\{([^}]*)\}/g)].flatMap((m) => m[1].split(',').map((name) => name.trim().split(/\s+as\s+/).at(-1))));
+  for (const [, name] of text.matchAll(/\bclass\s+(\w+)/g)) own.add(name);
+  for (const [, made] of text.matchAll(/\bnew\s+([\w.]+)\s*\(/g)) if (!own.has(made)) found.add(`new ${made}`);
+  for (const [, tag] of text.matchAll(/(?<![.\w])el\(\s*([^,)]+)/g)) found.add(`<${tag}>`);
+  for (const [, tag] of text.matchAll(/\bcreateElement(?:NS)?\s*\(\s*([^)]*)/g)) found.add(`createElement ${tag}`);
+  for (const [, key] of text.matchAll(/\bsetAttribute(?:NS)?\s*\(\s*([^,]*)/g)) found.add(`attribute ${key}`);
+  return found;
+}
+
+const KNOWN = [
+  "<'a'>",
+  "<'button'>",
+  "<'div'>",
+  "<'form'>",
+  "<'h2'>",
+  "<'h3'>",
+  "<'input'>",
+  "<'nav'>",
+  "<'p'>",
+  "<'section'>",
+  "<'span'>",
+  '<tag>',
+  "attribute 'aria-current'",
+  "attribute 'aria-label'",
+  "attribute 'aria-pressed'",
+  "attribute 'color'",
+  "attribute 'normal'",
+  "attribute 'position'",
+  "attribute 'type'",
+  "attribute 'uv'",
+  'attribute k',
+  "const form = el('form', 'name-form', {}, input, ok);",
+  'const workers = navigator.serviceWorker; // missing on pages without https',
+  'const { storage } = navigator;',
+  'createElement tag',
+  'document.addEventListener',
+  'document.body',
+  'document.createElement',
+  'document.getElementById',
+  'document.hidden',
+  "el('a', '', { href: URL.createObjectURL(file), download }).click();",
+  'export function startOffline({ navigator, document, now = Date.now }) {',
+  'for (const at of [b, window]) for (const name of ends) at.addEventListener(name, end, true);',
+  'for (const at of [b, window]) for (const name of ends) at.removeEventListener(name, end, true);',
+  'globalThis.devicePixelRatio',
+  'globalThis.document',
+  "if (navigator.standalone === false) parts.push(el('p', 'houses-words home-first', { text: WORDS.homeFirst }));",
+  'new Blob',
+  'new Error',
+  'new Float32Array',
+  'new Float64Array',
+  'new Int32Array',
+  'new Intl.Segmenter',
+  'new Map',
+  'new ResizeObserver',
+  'new Set',
+  'new Uint16Array',
+  'new Uint32Array',
+  'new Uint8Array',
+  'new WeakMap',
+  'new WeakSet',
+  'open(id) {',
+  'startOffline(window);',
+  'window.addEventListener',
+  'window.localStorage',
+  'window.scrollTo',
+];
+
+// docs/ARCHITECTURE.md, "Copies in files": it is a download and nothing else.
+test('a copy only becomes a download: the ways out of the app that this test knows are not in src, apart from the ones listed', () => {
+  const files = readdirSync(fileURLToPath(sources), { recursive: true, withFileTypes: true }).filter((entry) => !entry.isDirectory()).map((entry) => `${entry.parentPath}/${entry.name}`);
+  assert.deepEqual(files.filter((file) => !file.endsWith('.js')), [], 'only these are looked at');
+  assert.ok(files.length > 30);
+  const found = new Set(files.flatMap((file) => [...reaches(readFileSync(file, 'utf8'))]));
+  assert.deepEqual([...found].sort(), KNOWN, 'look whether the new thing can send a house, and what docs/ARCHITECTURE.md says about that');
+  // And it would be noticed if there were more.
+  for (const way of [
+    "location.href = 'mailto:?body=' + text;", 'location = to;', 'window.location.assign(to);', "window['loca' + 'tion'] = to;", 'document.location = to;',
+    "el('a', '', { href: `mailto:?body=${text}` }).click();", "el('a', '', props).click();", "link.setAttribute('href', to);", 'link.href = to;', "const link = document.createElement('a');",
+    'window.open(to);', 'open(to);', 'const { open: show } = window; show(to);', 'globalThis.open(to);', 'globalThis?.[name](to);',
+    "new Image().src = 'x.png?' + text;", 'picture.src = to;', "el('img', '', { SRC: to });", "b.style.background = `url(${to})`;", 'new Audio(to);', 'new TextureLoader().load(to);',
+    "el('form', '', { action: to }).submit();", "el('iframe', '', props);", 'page.innerHTML = text;', 'import(to);', 'new Function(text)();',
+    'navigator.share({ text });', "navigator?.['share']?.({ text });", 'navigator.clipboard.writeText(text);', 'navigator.sendBeacon(to, text);', 'fetch(to);', 'new WebSocket(to);', 'new Request(to);', 'window.print();', 'print();', 'showSaveFilePicker(options);', "e.clipboardData.setData('text', text);", 'e.dataTransfer.setData(type, text);',
+    "const some = '.json,image/*';\nlocation.href = to;\n/* more */", "say('a // b'); location.href = to;",
+  ]) assert.ok([...reaches(way)].some((use) => !KNOWN.includes(use)), way);
 });
 
 // --- opening ---
@@ -419,4 +552,5 @@ test('there are words for every way in which opening a copy can fail', () => {
   const problems = ['too-big', 'unreadable', 'damaged', 'newer-save', 'full', 'fullHelp', 'unavailable'];
   assert.deepEqual(Object.keys(WORDS.copy), problems);
   assert.equal(new Set(Object.values(WORDS.copy)).size, problems.length);
+  assert.deepEqual(Object.keys(WORDS.noCopy), ['too-big', 'failed'], 'and in which saving one can');
 });

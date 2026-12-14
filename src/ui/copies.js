@@ -15,13 +15,21 @@ function fileName(name) {
   return `${WORDS.copyName(some.join(''))}.json`;
 }
 
-/** Hands the browser a file with the house, called after `name`. False when it would be too big to open again. */
+/**
+ * Hands the browser a file with the house, called after `name`. Gives null, 'too-big' when it could not be opened
+ * again, or 'failed'. Null does not mean that the file is there: a browser does not tell when it keeps none.
+ */
 export function saveCopy(house, name = house.name) {
   const file = new Blob([toJSON(house)], { type: 'application/json' });
-  if (file.size > MAX_BYTES) return false;
+  if (file.size > MAX_BYTES) return 'too-big';
+  const download = fileName(name);
   // The address stays valid until the app closes: the browser can ask first, and nothing tells when it is done.
-  el('a', '', { href: URL.createObjectURL(file), download: fileName(name) }).click();
-  return true;
+  try {
+    el('a', '', { href: URL.createObjectURL(file), download }).click();
+  } catch {
+    return 'failed';
+  }
+  return null;
 }
 
 /** `{ text, problem }` of a file somebody picked; `problem` is null, 'too-big' or 'unreadable'. */

@@ -38,9 +38,9 @@ Without the icon on the home screen there is one more way: Safari deletes what a
 
 A copy is a small file with one house in it. It stays when the houses in the app are gone, as long as you keep the file.
 
-**Save:** tap 🏘️, then **For grown-ups** at the bottom, then **Save a copy of** the house. The phone puts the file where it keeps downloads, or asks what to do with it. Check that it is there: the app cannot see that. The copy does not change along with the house, so save a new one now and then.
+**Save:** tap 🏘️, press **For grown-ups** at the bottom and hold it for 2 seconds, then tap **Save a copy of** the house. The phone puts the file where it keeps downloads, or asks what to do with it. Look in Files or Downloads whether it is there: the app cannot see that, and a phone can refuse the file without a word. The copy does not change along with the house, so save a new one now and then.
 
-**Open:** tap 🏘️, **For grown-ups**, **Open a copy**, and pick the file. The house comes into the list as one more house. It never replaces another one, so opening a copy twice gives two houses.
+**Open:** tap 🏘️, hold **For grown-ups** for 2 seconds, tap **Open a copy**, and pick the file. The house comes into the list as one more house. It never replaces another one, so opening a copy twice gives two houses.
 
 An earlier version of the app could put a house aside, for example when the app was open twice. If there are such houses on the phone, they are on the same page under **Older copies**, and a tap opens one as one more house.
 
@@ -48,7 +48,7 @@ To move a house from Safari to the app on the home screen, save a copy in Safari
 
 ## Updates
 
-They arrive by themselves. While the app is open it downloads a new version in the background. The new version is used the next time the app starts. To start it again, close the app completely: swipe it away from the list of open apps and tap the icon. In a browser, close all tabs with the app; reloading is not enough. When a download fails, the old version keeps working and the app tries again later. Houses stay when the app is updated.
+They arrive by themselves. While the app is open it downloads a new version in the background. The new version is used the next time the app starts. To start it again, close the app completely: swipe it away from the list of open apps and tap the icon. In a browser, close all tabs with the app; reloading is not enough. When a download fails, the old version keeps working and the app tries again later. Houses stay when the app is updated. The version is at the bottom of the page **For grown-ups**.
 
 ## For the curious
 

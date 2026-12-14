@@ -10,6 +10,10 @@ import assert from 'node:assert/strict';
 
 const tool = fileURLToPath(new URL('../../tools/run-tests.mjs', import.meta.url));
 
+// Stuck for far longer than the limit below, but not for ever: when the run around this one is stopped, nothing else
+// would stop the loop.
+const STUCK = 'for (const end = Date.now() + 20_000; Date.now() < end;);';
+
 /** Runs a test file with the given text. The file's process number is left in `pid`. */
 function run(t, text, limit, options = '') {
   const folder = mkdtempSync(join(tmpdir(), 'run-tests-'));
@@ -36,7 +40,7 @@ async function ended(pid) {
 }
 
 test('a run that is stuck is stopped at the limit, with nothing left behind and no other error', async (t) => {
-  const { status, stderr, pid } = run(t, 'for (;;);', 3);
+  const { status, stderr, pid } = run(t, STUCK, 3);
   assert.equal(status, 124);
   assert.equal(stderr.trim(), 'Stopped: the tests took longer than 3 seconds');
   assert.ok(await ended(pid), 'the test file is stopped too');
@@ -47,7 +51,7 @@ test('a second stop that is refused because all has ended is no error', (t) => {
     if (signal === 'SIGKILL' && n++) throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
     return kill.call(process, pid, signal);
   };`;
-  const { status, stderr } = run(t, 'for (;;);', 3, `--import=data:text/javascript,${encodeURIComponent(refuse)}`);
+  const { status, stderr } = run(t, STUCK, 3, `--import=data:text/javascript,${encodeURIComponent(refuse)}`);
   assert.deepEqual([status, stderr.trim()], [124, 'Stopped: the tests took longer than 3 seconds']);
 });
 

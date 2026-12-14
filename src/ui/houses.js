@@ -9,6 +9,7 @@ import { planOf } from './plan.js';
 import { WORDS } from './words.js';
 
 const PLAN_RATIO = 1.5; // as in the stylesheet
+const HOLD_MS = 2000; // for the page for grown-ups, so that a child does not get there with a tap; words.js says it too
 
 function plan(house) {
   const box = el('span', 'plan', { 'aria-hidden': 'true' });
@@ -37,13 +38,15 @@ const traceOf = ({ houses, problem, removed, full, older }) => JSON.stringify([h
  * @param {(act: () => void) => () => void} o.press wraps what a button does
  * @param {() => void} o.lock ignores taps for a moment, for when other buttons appear under the finger
  * @param {(text: string) => void} o.tell shows a message that waits to be dismissed
+ * @param {(text: string) => void} o.untell takes such a message back
  */
-export function createHousesScreen({ session, press, lock, tell }) {
+export function createHousesScreen({ session, press, lock, tell, untell }) {
   const title = el('h2', 'houses-title');
   const content = el('div', 'houses-body scroll');
   let leave = close; // what the cross does
   let trace = null; // of the houses this page shows
   let redraw = null; // draws this page with the houses as they are now; null when it shows none
+  let holding = null; // the timer while the button for grown-ups is held
   // Not part of the page it is used on: that can be drawn again while the phone shows its files.
   const picker = el('input', 'picker', { type: 'file', accept: '.json,application/json', hidden: '' });
   const node = el('section', 'houses', { hidden: '', 'aria-label': WORDS.houses },
@@ -58,7 +61,13 @@ export function createHousesScreen({ session, press, lock, tell }) {
   /** The same for the parent's page, which also has the older copies. */
   const lookAtCopies = () => ({ ...look(), older: session().olderCopies() });
 
+  function letGo() {
+    clearTimeout(holding);
+    holding = null;
+  }
+
   function show(words, back, ...parts) {
+    letGo(); // the button that was held is gone
     title.textContent = words;
     leave = back;
     content.replaceChildren(...parts);
@@ -68,6 +77,7 @@ export function createHousesScreen({ session, press, lock, tell }) {
   }
 
   function close() {
+    letGo();
     node.hidden = true;
     redraw = null;
     content.replaceChildren();
@@ -104,8 +114,42 @@ export function createHousesScreen({ session, press, lock, tell }) {
       ...houses.map((entry) => card(entry, label(entry.id)))));
     // Only Safari on an iPhone or iPad has this: false on a page, true in an app on the home screen.
     if (navigator.standalone === false) parts.push(el('p', 'houses-words home-first', { text: WORDS.homeFirst }));
-    parts.push(button('grown-ups', '💾', WORDS.grownUps, pressHere(showCopies), WORDS.grownUps));
+    parts.push(grownUps());
     show(WORDS.houses, close, ...parts);
+  }
+
+  /** Opens the parent's page when it is held. A tap only tells that. */
+  function grownUps() {
+    const explain = press(() => tell(WORDS.holdIt));
+    const b = button('grown-ups', '💾', WORDS.grownUps, explain, WORDS.grownUps);
+    const open = pressHere(() => {
+      untell(WORDS.holdIt);
+      showCopies();
+      lockAtUp(b);
+    });
+    b.addEventListener('pointerdown', () => {
+      letGo();
+      holding = setTimeout(open, HOLD_MS);
+    });
+    b.addEventListener('pointerup', () => {
+      if (holding === null) return;
+      letGo();
+      explain(); // after a long touch there can be no click
+    });
+    // The browser cancels the touch when it becomes scrolling.
+    for (const type of ['pointercancel', 'pointerleave']) b.addEventListener(type, letGo);
+    return b;
+  }
+
+  /** The finger is still down on a page that has changed, and what is under it now must not get a click from it. */
+  function lockAtUp(b) {
+    const ends = ['pointerup', 'pointercancel', 'pointerdown']; // a next finger means that the end of this one got lost
+    const end = ({ type }) => {
+      for (const at of [b, window]) for (const name of ends) at.removeEventListener(name, end, true);
+      if (type === 'pointerup') lock();
+    };
+    // The button is no longer in the page, so browsers differ in which of the two hears it.
+    for (const at of [b, window]) for (const name of ends) at.addEventListener(name, end, true);
   }
 
   function showCopies() {
@@ -124,12 +168,14 @@ export function createHousesScreen({ session, press, lock, tell }) {
         const name = label(entry.id);
         const words = WORDS.saveCopy(name);
         const save = () => {
-          if (saveCopy(entry.house, name)) lock(); // a double tap makes one file
-          else tell(WORDS.tooBigToCopy);
+          const problem = saveCopy(entry.house, name);
+          if (!problem) lock(); // a double tap makes one file
+          tell(problem ? WORDS.noCopy[problem] : WORDS.lookForCopy);
         };
         return button('copy-save', '💾', words, pressHere(save), words);
       }),
-      ...olderParts(now.older)));
+      ...olderParts(now.older),
+      el('p', 'version', { text: WORDS.version })));
   }
 
   /** What an earlier version put aside. Only shown when there is something, and nothing opens by itself. */

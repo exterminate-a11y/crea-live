@@ -10,6 +10,7 @@ import { createStore } from '../../src/model/store.js';
 import { GROUPS, ITEMS, PAINTS, PATTERNS, ROOM_TYPES } from '../../src/model/catalog.js';
 import { toJSON } from '../../src/model/save.js';
 import { addRoom, createHouse, removeRoom, renameHouse } from '../../src/model/house.js';
+import { hold, withFinger } from './hold.js';
 
 const WIDTH = 320;
 const HEIGHT = 568;
@@ -47,7 +48,8 @@ class Node_ extends EventTarget {
   *all() { yield this; for (const c of this.children) yield* c.all(); }
 }
 
-const ids = { view: new Node_('canvas'), ui: new Node_('div') };
+const notYet = { gone: 0, remove() { this.gone++; } };
+const ids = { view: new Node_('canvas'), ui: new Node_('div'), 'not-yet': notYet };
 const frames = [];
 const store = new Map();
 const win = new EventTarget();
@@ -78,6 +80,7 @@ const { error } = console;
 console.error = () => {};
 const { startApp } = await import('../../src/ui/app.js');
 console.error = error;
+const noWebGL = notYet.gone;
 const broken = { mode: doc.body.dataset.mode, texts: [...ids.ui.all()].map((n) => n.textContent) };
 
 const nodes = () => [...ids.ui.all()];
@@ -109,6 +112,27 @@ const press = (node) => { clock += 1000; fire(node, 'click'); clock += 1000; run
 const dismiss = () => { for (let i = 0; i < 9 && !classed('note').hidden; i++) press(classed('note-ok')); };
 const finger = (type, id, x, y, target = ids.view) => fire(target, type, { pointerId: id, clientX: x, clientY: y, pointerType: 'touch', button: 0 });
 
+// docs/ARCHITECTURE.md, "When the app does not start".
+test('the words for an app that does not load are in the page itself, and go away once the app is there', () => {
+  const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+  assert.match(html, /<p id="not-yet">Crea-live is still loading\. [^<]*close Crea-live and open it again later\.<\/p>/);
+  assert.equal(noWebGL, 1, 'the message about 3D takes their place');
+  assert.equal(afterStart, 1);
+});
+
+// docs/ARCHITECTURE.md, "When the app does not start".
+test('when the start breaks off, the words about an app that does not load stay', (t) => {
+  const { gone } = notYet;
+  // This start leaves nothing behind for the one the other tests use.
+  for (const target of [ids.view, win, doc]) t.mock.method(target, 'addEventListener', () => {});
+  const before = [...ids.ui.children];
+  assert.throws(() => startApp({ ...createHouseScene(), resize() { throw new Error('broken off'); } }), /broken off/);
+  assert.equal(notYet.gone, gone);
+  ids.ui.children = before;
+  frames.length = 0;
+  store.clear();
+});
+
 test('without WebGL there is a message instead of a blank page', () => {
   assert.equal(broken.mode, 'broken');
   assert.ok(broken.texts.includes(WORDS.no3d));
@@ -129,7 +153,9 @@ const view = {
   setWalker(w) { walkers.push(w); scene.setWalker(w); },
 };
 ids.ui.replaceChildren();
+notYet.gone = 0;
 startApp(view);
+const afterStart = notYet.gone;
 runFrames();
 const houses = createStore(win.localStorage);
 const saved = () => houses.load().house;
@@ -841,10 +867,11 @@ test('the buttons in the top row are in the order the stylesheet counts on', () 
 
 const picker = () => classed('picker');
 const settled = () => new Promise((done) => { setTimeout(done, 5); });
+const holdForParents = () => { clock += 1000; hold((type) => fire(classed('grown-ups'), type)); clock += 1000; };
 /** Opens the page for the parent from the list, and gives its buttons for saving. */
 const copies = () => {
   click('My houses');
-  press(classed('grown-ups'));
+  holdForParents();
   assert.equal(classed('houses-title').textContent, WORDS.grownUps);
   return nodes().filter((n) => n.className.includes('copy-save'));
 };
@@ -859,6 +886,119 @@ const pick = (file) => {
   fire(picker(), 'change');
 };
 
+// docs/ARCHITECTURE.md, "Copies in files", and README.md, "Save a copy of a house".
+test('the page for the parent opens when its button is held for 2 seconds, and not by a tap or a shorter hold', () => {
+  const page = () => classed('houses-title').textContent;
+  const send = (type) => fire(classed('grown-ups'), type);
+  click('My houses');
+  clock += 1000;
+  withFinger(send, (wait) => {
+    wait(1999);
+    assert.equal(page(), WORDS.houses);
+    wait(1);
+    assert.equal(page(), WORDS.grownUps);
+  });
+  click('Go back');
+  for (const end of ['pointerup', 'pointercancel', 'pointerleave']) {
+    withFinger(send, (wait) => {
+      wait(1999);
+      send(end);
+      wait(5000);
+      assert.equal(page(), WORDS.houses, end);
+    });
+    // After a long touch there can be no click, so letting go has to say it.
+    assert.equal(classed('note').hidden, end !== 'pointerup', end);
+    dismiss();
+  }
+  // Every press starts again.
+  withFinger(send, (wait) => {
+    wait(1500);
+    send('pointerdown');
+    wait(1999);
+    assert.equal(page(), WORDS.houses);
+  });
+  // The page the button was on is gone before the time is over.
+  withFinger(send, (wait) => {
+    click('Go back');
+    wait(5000);
+    assert.equal(screen().hidden, true);
+  });
+  click('My houses');
+  withFinger(send, (wait) => {
+    click('Change the name');
+    const other = page();
+    wait(5000);
+    assert.equal(page(), other);
+  });
+  click('Go back');
+  press(classed('grown-ups'));
+  assert.equal(page(), WORDS.houses);
+  assert.equal(classed('note-text').textContent, WORDS.holdIt);
+  assert.match(WORDS.holdIt, /hold it for 2 seconds/);
+  const said = (path, pattern) => [...readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8').matchAll(pattern)].map((m) => m[1]);
+  assert.deepEqual(said('README.md', /hold[^.]* for (\d+) seconds/g), ['2', '2']);
+  assert.deepEqual(said('docs/ARCHITECTURE.md', /is held for (\d+) seconds/g), ['2']);
+  // Doing what it says takes it away, and only it.
+  holdForParents();
+  assert.deepEqual([page(), classed('note').hidden], [WORDS.grownUps, true]);
+  click('Go back');
+  click('Go back');
+});
+
+test('the message that says to hold the button goes when that is done, and the ones that wait with it stay', () => {
+  const { setItem } = win.localStorage;
+  click('Rooms');
+  click('Add a room');
+  win.localStorage.setItem = () => { throw Object.assign(new Error('full'), { name: 'QuotaExceededError' }); };
+  click('Bathroom');
+  click('My houses');
+  const shown = () => (classed('note').hidden ? null : classed('note-text').textContent);
+  const first = shown();
+  assert.equal(first, WORDS.save.fullHelp);
+  holdForParents();
+  assert.deepEqual([classed('houses-title').textContent, shown()], [WORDS.grownUps, first], 'nothing to take back');
+  click('Go back');
+  press(classed('grown-ups'));
+  holdForParents();
+  assert.deepEqual([classed('houses-title').textContent, shown()], [WORDS.grownUps, first]);
+  dismiss();
+  assert.equal(shown(), null, 'and it does not come after it');
+  win.localStorage.setItem = setItem;
+  click('Go back');
+  click('Go back');
+  click('Not saved. Tap to try again.');
+  click('Undo');
+  fire(win, 'pagehide');
+  fire(win, 'pageshow');
+});
+
+// docs/ARCHITECTURE.md, "Copies in files": what is under the finger gets no click.
+test('the finger that held the button for the parent does nothing on the page that came', () => {
+  for (const where of ['button', 'window']) for (const end of ['pointerup', 'pointercancel', 'nothing']) {
+    click('My houses');
+    const held = classed('grown-ups');
+    const target = where === 'button' ? held : win;
+    holdForParents();
+    clicked.length = 0;
+    const save = classed('copy-save');
+    clock += 5000; // it stays down for long
+    if (end !== 'nothing') fire(target, end);
+    fire(save, 'click');
+    assert.equal(clicked.length, end === 'pointerup' ? 0 : 1, `${where}, ${end}`);
+    dismiss();
+    // The next touch is an ordinary one.
+    clicked.length = 0;
+    clock += 1000;
+    for (const type of ['pointerdown', 'pointerup']) fire(win, type);
+    fire(save, 'click');
+    assert.equal(clicked.length, 1, `${where}, ${end}, next touch`);
+    dismiss();
+    click('Go back');
+    click('Go back');
+  }
+});
+
+// docs/ARCHITECTURE.md, "Copies in files": a message after every copy asks to look for it.
 test('a parent saves a copy of a house from below the list and opens it again, with nothing but files', async () => {
   const real = globalThis.fetch;
   globalThis.fetch = () => assert.fail('no network');
@@ -875,6 +1015,8 @@ test('a parent saves a copy of a house from below the list and opens it again, w
   clock += 1000;
   for (let i = 0; i < 2; i++) fire(rows[0], 'click');
   assert.equal(clicked.length, 1, 'a double tap makes one file');
+  assert.deepEqual([classed('note').hidden, classed('note-text').textContent], [false, WORDS.lookForCopy], 'a parent is told to look');
+  dismiss();
   const [link] = clicked;
   assert.deepEqual([link.tag, link.attrs.download], ['a', `Crea-live ${all[0].name}.json`]);
   const text = await resolveObjectURL(link.attrs.href).text();
@@ -901,6 +1043,7 @@ test('the open house is copied as it is on the screen, also when it could not be
   const rows = copies();
   clicked.length = 0;
   press(rows.at(-1));
+  dismiss();
   assert.equal(JSON.parse(await resolveObjectURL(clicked[0].attrs.href).text()).rooms.length, length + 1);
   win.localStorage.setItem = setItem;
   click('Go back');
@@ -986,6 +1129,31 @@ test('a change from another tab while the files are shown does not get in the wa
   assert.equal(saved().name, 'Picked');
 });
 
+test('a copy that the browser refuses is told, and the next try works', (t) => {
+  const rows = copies();
+  clicked.length = 0;
+  t.mock.method(URL, 'createObjectURL', () => { throw new Error('no'); });
+  press(rows[0]);
+  t.mock.restoreAll();
+  assert.deepEqual([clicked.length, classed('note-text').textContent], [0, WORDS.noCopy.failed]);
+  dismiss();
+  press(rows[0]);
+  assert.deepEqual([clicked.length, classed('note-text').textContent], [1, WORDS.lookForCopy]);
+  dismiss();
+  click('Go back');
+  click('Go back');
+});
+
+// docs/ARCHITECTURE.md, "When the app does not start", and README.md, "Updates".
+test('the page for the parent ends with the version, which is the one in package.json', () => {
+  copies();
+  assert.deepEqual([classed('copies').children.at(-1).textContent, classed('copies').children.at(-1).className], [WORDS.version, 'version']);
+  const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+  assert.equal(WORDS.version, `Crea-live ${version}`);
+  click('Go back');
+  click('Go back');
+});
+
 test('a house that cannot be read is not offered for a copy, and one that is too big is told', () => {
   store.set('crea-live.house.x', '8 0000 {oops');
   store.set('crea-live.house.y', '9 0000 {"version":999,"name":"Later"}');
@@ -1002,7 +1170,7 @@ test('a house that cannot be read is not offered for a copy, and one that is too
   clicked.length = 0;
   press(rows.find((n) => n.attrs['aria-label'] === WORDS.saveCopy('Giant')));
   assert.deepEqual(clicked, []);
-  assert.equal(classed('note-text').textContent, WORDS.tooBigToCopy);
+  assert.equal(classed('note-text').textContent, WORDS.noCopy['too-big']);
   dismiss();
   for (const id of ['x', 'y', 'z']) store.delete(`crea-live.house.${id}`);
   click('Go back');
@@ -1028,6 +1196,7 @@ test('houses with the same name are told apart on every page and in file names, 
   clock += 1000;
   fire(rows.find((n) => n.attrs['aria-label'] === WORDS.saveCopy('Twin 2')), 'click');
   assert.equal(clicked[0].attrs.download, 'Crea-live Twin 2.json');
+  dismiss();
   assert.equal(JSON.parse(await resolveObjectURL(clicked[0].attrs.href).text()).name, 'Twin');
   click('Go back');
   assert.deepEqual(shown(), ['Twin', 'Twin 2', 'Twin 3']);
@@ -1078,7 +1247,7 @@ test('every button with a word on it is also read aloud with that word, on every
   click('Change the name');
   look();
   click('Go back');
-  click(WORDS.grownUps);
+  holdForParents();
   look();
   click('Go back');
   click('Go back');

@@ -153,8 +153,63 @@ test('what is for the parent is as easy to tap as the rest, and long names stay 
   assert.equal(value('position', ['.home-first', '.houses-words'], 320, 568), undefined, 'the reminder covers nothing');
 });
 
+// docs/ARCHITECTURE.md, "When the app does not start".
+test('the words for an app that does not load wait 8 seconds and then show, also for who wants no movement', () => {
+  for (const [width, height] of [[320, 568], [568, 320]]) {
+    assert.equal(value('visibility', ['#not-yet'], width, height), 'hidden');
+    assert.equal(value('animation', ['#not-yet'], width, height), 'show 1ms 8s forwards');
+    assert.equal(value('pointer-events', ['#not-yet'], width, height), 'none', 'an older version of the app that does not know it can still be used');
+  }
+  const docs = readFileSync(new URL('../../docs/ARCHITECTURE.md', import.meta.url), 'utf8');
+  assert.match(docs, /The stylesheet shows it after 8 seconds/);
+  assert.match(source, /@keyframes show \{ to \{ visibility: visible; \} \}/);
+  assert.equal(source.match(/#not-yet/g).length, 1, 'no other rule changes it');
+});
+
+const page = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+/** Every text in words.js, those that are made for a house with the longest name that can be typed, and the one in index.html. */
+const texts = [...Object.values(WORDS).flatMap((part) => (typeof part === 'object' ? Object.values(part) : [part]))
+  .map((text) => (typeof text === 'function' ? text('M'.repeat(24), 12) : text)), /<p id="not-yet">([^<]+)</.exec(page)[1]];
+
+test('every text in words.js is in the list of texts that are checked', () => {
+  assert.ok(texts.length > 80, `${texts.length} texts`);
+  for (const text of texts) assert.ok(typeof text === 'string' && !/undefined|NaN|\[object/.test(text), String(text));
+});
+
+test('the messages in load, save, lost, stay, keep and twoTabs say what will be gone, or what to do, or that the house is safe', () => {
+  const built = /\bwhat you build now will be gone( when you close Crea-live)?\.$/i;
+  const house = /\b(It will be gone when you close Crea-live|this one will be gone)\.$/;
+  const changes = /\bIf I (leave|do), your new changes will be gone\.$/;
+  const twice = /\bIs Crea-live open twice\? Close the other one\.$/;
+  const again = /\bClose Crea-live and open it again\.$/;
+  const says = {
+    load: { damaged: /\bI keep it\b.* Tap 🏘️ to see all your houses\.$/, 'newer-save': again, missing: /\bTap 🏘️ to see all your houses\.$/, full: built, unavailable: built },
+    save: { damaged: built, 'newer-save': again, removed: twice, missing: built, full: built, fullHelp: built, unavailable: built },
+    lost: { full: house, fullHelp: house, unavailable: house },
+    stay: { full: changes, fullHelp: /\bRemove a house you don’t need\. Then try again\.$/, unavailable: changes },
+    keep: { full: changes, fullHelp: /\bRemove another one first\.$/, unavailable: changes },
+    twoTabs: { changed: twice, removed: twice, 'newer-save': again },
+  };
+  for (const [group, patterns] of Object.entries(says)) {
+    assert.deepEqual(Object.keys(WORDS[group]), Object.keys(patterns), group);
+    for (const [problem, pattern] of Object.entries(patterns)) assert.match(WORDS[group][problem], pattern, `${group}.${problem}`);
+  }
+});
+
+test('after a copy the app says where to look and what it means when there is no file, or that it failed', () => {
+  assert.match(WORDS.lookForCopy, /look for the file in Files or Downloads\. If it is not there, the copy was not saved\.$/);
+  assert.match(WORDS.noCopy.failed, /^I could not save the copy\./);
+  assert.match(WORDS.noCopy['too-big'], /too big to save a copy\.$/);
+});
+
+test('no message is longer than a child reads: 23 words', () => {
+  for (const text of texts) {
+    const words = text.split(/\s+/).filter((word) => /\p{L}|\d/u.test(word)).length;
+    assert.ok(words <= 23, `${words} words: ${text}`);
+  }
+});
+
 test('a message on a phone held sideways stays below the top row, and has lines long enough for the longest one', () => {
-  const texts = Object.values(WORDS).flatMap((part) => (typeof part === 'object' ? Object.values(part) : [part])).filter((text) => typeof text === 'string');
   for (const [width, height] of [[568, 320], [640, 360], [667, 375], [844, 390]]) {
     const top = value('inset', ['.note'], width, height);
     assert.match(top, /^calc\(var\(--st\) \+ var\(--btn\) \+ 2 \* var\(--gap\)\) /, 'the top row is a gap, a button and a gap high');

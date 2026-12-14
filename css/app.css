@@ -295,6 +295,7 @@ button {
 }
 .houses-body button { touch-action: pan-y; }
 .houses-words { margin: 0 4px; font-size: 17px; }
+.version { margin: 0 4px; font-size: 15px; text-align: center; }
 .bring-back { width: 100%; margin-bottom: var(--gap); padding: 6px 16px; background: var(--leaf); color: #fff; font-size: 17px; }
 .bring-back .words, .house-name { min-width: 0; overflow-wrap: anywhere; }
 .house-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--gap); }
@@ -418,6 +419,22 @@ button {
 }
 .broken { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; font-size: 22px; text-align: center; }
 .broken-icon { font-size: 64px; }
+
+/* In index.html, and taken away when the app has started. It waits, because that is mostly soon. */
+#not-yet {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  margin: 0;
+  padding: 24px;
+  font-size: 22px;
+  text-align: center;
+  pointer-events: none;
+  visibility: hidden;
+  animation: show 1ms 8s forwards;
+}
+@keyframes show { to { visibility: visible; } }
 
 /* Walk mode */
 
