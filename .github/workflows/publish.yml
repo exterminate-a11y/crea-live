@@ -1,7 +1,8 @@
 # Puts main on GitHub Pages and then checks what the website really sends.
 # A publish can be reported as successful while some files arrive empty, and then the app does not start.
-# When the check fails, publish again: "Run workflow" on the page of this workflow, or "Re-run all jobs" in the run.
-# "Re-run failed jobs" would only check again.
+# When the check fails, publish again with "Run workflow" on the page of this workflow, for the branch main.
+# "Re-run all jobs" publishes the commit of that run again, also when main has moved on since: the website then goes
+# back to the older version and the check still passes. "Re-run failed jobs" after a failed check only checks again.
 # In the repository's settings, Pages must have "GitHub Actions" as its source.
 name: Publish
 on:

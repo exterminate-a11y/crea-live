@@ -30,6 +30,15 @@ test('every file of the app is checked, and so are sw.js and the address itself'
   for (const [file, content] of files) assert.ok(content.length > 0, file);
 });
 
+test('every request goes past a cache on the machine that checks', async () => {
+  const asked = [];
+  await wrongIn(SITE, FILES, async (url, options) => {
+    asked.push(options.cache);
+    return site()(url, options);
+  });
+  assert.deepEqual(asked, Array(6).fill('no-store'));
+});
+
 test('a website that sends everything right has no wrong answers', async () => {
   assert.deepEqual(await wrongIn(SITE, FILES, site()), []);
 });

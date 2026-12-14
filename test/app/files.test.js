@@ -63,7 +63,7 @@ test('everything the app loads exists, is inside the app and is on the list', ()
 });
 
 test('everything in the repository is known to be part of the app or not', () => {
-  const ignored = read('.gitignore').split('\n').map((line) => line.replace(/\/$/, ''));
+  const ignored = (existsSync(new URL('.gitignore', ROOT)) ? read('.gitignore') : '').split('\n').map((line) => line.replace(/\/$/, ''));
   const unknown = readdirSync(ROOT).filter((name) => !APP.includes(name) && !Object.hasOwn(NOT_APP, name)
     && !name.startsWith('.') && !ignored.includes(name)); // hidden files are not published
   assert.deepEqual(unknown, [], 'add it to APP or NOT_APP in tools/make-sw.mjs');
