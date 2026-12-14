@@ -242,7 +242,7 @@ const KNOWN = [
 ];
 
 // docs/ARCHITECTURE.md, "Copies in files": it is a download and nothing else.
-test('a copy only becomes a download: the ways out of the app that this test knows are not in the code, apart from the ones listed', () => {
+test('a copy only becomes a download: the ways out of the app that this test knows are not in src, apart from the ones listed', () => {
   const files = readdirSync(fileURLToPath(sources), { recursive: true, withFileTypes: true }).filter((entry) => !entry.isDirectory()).map((entry) => `${entry.parentPath}/${entry.name}`);
   assert.deepEqual(files.filter((file) => !file.endsWith('.js')), [], 'only these are looked at');
   assert.ok(files.length > 30);
